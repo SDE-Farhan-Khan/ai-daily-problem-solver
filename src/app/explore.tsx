@@ -1,180 +1,259 @@
-import { Image } from 'expo-image';
-import { SymbolView } from 'expo-symbols';
-import { Platform, Pressable, ScrollView, StyleSheet } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  Pressable,
+  Image,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 
-import { ExternalLink } from '@/components/external-link';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Collapsible } from '@/components/ui/collapsible';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+interface ExploreCategory {
+  id: string;
+  title: string;
+  subtitle: string;
+  illustration: any;
+  gradientBg: [string, string];
+  defaultPrompt: string;
+}
 
-export default function TabTwoScreen() {
-  const safeAreaInsets = useSafeAreaInsets();
-  const insets = {
-    ...safeAreaInsets,
-    bottom: safeAreaInsets.bottom + BottomTabInset + Spacing.three,
+const CATEGORIES: ExploreCategory[] = [
+  {
+    id: 'household',
+    title: 'Fix Household Problems',
+    subtitle: 'Plumbing leaks, squeaky doors, wall repairs & quick home fixes',
+    illustration: require('@/assets/illustrations/household.png'),
+    gradientBg: ['#1A2D37', '#101F27'],
+    defaultPrompt: 'My sink is draining slowly and making gurgling noises. How do I fix it safely at home?',
+  },
+  {
+    id: 'cooking',
+    title: 'Plan & Cook Meals',
+    subtitle: 'Recipe ideas, pantry cooking, fast dinners & dietary adjustments',
+    illustration: require('@/assets/illustrations/cooking.png'),
+    gradientBg: ['#322017', '#1D130D'],
+    defaultPrompt: 'I have eggs, spinach, canned tomatoes, and rice. What is a quick, high-protein meal I can cook in 20 minutes?',
+  },
+  {
+    id: 'tech',
+    title: 'Fix Tech Issues',
+    subtitle: 'Wi-Fi drops, printer connection, slow laptops & device troubleshooting',
+    illustration: require('@/assets/illustrations/tech.png'),
+    gradientBg: ['#0E2A34', '#071A21'],
+    defaultPrompt: 'My laptop Wi-Fi keeps disconnecting every 10 minutes while on battery. How do I diagnose and fix this?',
+  },
+  {
+    id: 'finance',
+    title: 'Manage Finances',
+    subtitle: 'Weekly budget plans, cutting utility costs, debt payoff & smart saving',
+    illustration: require('@/assets/illustrations/finance.png'),
+    gradientBg: ['#132A26', '#0A1A17'],
+    defaultPrompt: 'Create a simple 50/30/20 monthly budget breakdown and practical tips to reduce grocery spending by 15%.',
+  },
+];
+
+export default function ExploreScreen() {
+  const router = useRouter();
+
+  const handleSelectCategory = (category: ExploreCategory) => {
+    router.push({
+      pathname: '/ask-ai',
+      params: {
+        initialCategory: category.title,
+        initialPrompt: category.defaultPrompt,
+      },
+    });
   };
-  const theme = useTheme();
-
-  const contentPlatformStyle = Platform.select({
-    android: {
-      paddingTop: insets.top,
-      paddingLeft: insets.left,
-      paddingRight: insets.right,
-      paddingBottom: insets.bottom,
-    },
-    web: {
-      paddingTop: Spacing.six,
-      paddingBottom: Spacing.four,
-    },
-  });
 
   return (
-    <ScrollView
-      style={[styles.scrollView, { backgroundColor: theme.background }]}
-      contentInset={insets}
-      contentContainerStyle={[styles.contentContainer, contentPlatformStyle]}>
-      <ThemedView style={styles.container}>
-        <ThemedView style={styles.titleContainer}>
-          <ThemedText type="subtitle">Explore</ThemedText>
-          <ThemedText style={styles.centerText} themeColor="textSecondary">
-            This starter app includes example{'\n'}code to help you get started.
-          </ThemedText>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => router.back()}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
+          <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
+        </Pressable>
+        <Text style={styles.headerTitle}>Explore More</Text>
+        <View style={styles.headerPlaceholder} />
+      </View>
 
-          <ExternalLink href="https://docs.expo.dev" asChild>
-            <Pressable style={({ pressed }) => pressed && styles.pressed}>
-              <ThemedView type="backgroundElement" style={styles.linkButton}>
-                <ThemedText type="link">Expo documentation</ThemedText>
-                <SymbolView
-                  tintColor={theme.text}
-                  name={{ ios: 'arrow.up.right.square', android: 'link', web: 'link' }}
-                  size={12}
-                />
-              </ThemedView>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={styles.introText}>
+          Select a category to get guided step-by-step solutions, required tools, and safety cautions.
+        </Text>
+
+        <View style={styles.cardsList}>
+          {CATEGORIES.map((cat) => (
+            <Pressable
+              key={cat.id}
+              onPress={() => handleSelectCategory(cat)}
+              style={({ pressed }) => [
+                styles.categoryCard,
+                { backgroundColor: cat.gradientBg[0] },
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={cat.title}
+            >
+              <View style={styles.cardGlowOverlay} />
+
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.illustrationContainer}>
+                  <Image source={cat.illustration} style={styles.illustration} resizeMode="contain" />
+                </View>
+                <View style={styles.arrowIconWrapper}>
+                  <Ionicons name="arrow-forward-circle" size={28} color={FigmaColors.primary} />
+                </View>
+              </View>
+
+              <View style={styles.cardTextContent}>
+                <Text style={styles.cardTitle}>{cat.title}</Text>
+                <Text style={styles.cardSubtitle}>{cat.subtitle}</Text>
+              </View>
             </Pressable>
-          </ExternalLink>
-        </ThemedView>
-
-        <ThemedView style={styles.sectionsWrapper}>
-          <Collapsible title="File-based routing">
-            <ThemedText type="small">
-              This app has two screens: <ThemedText type="code">src/app/index.tsx</ThemedText> and{' '}
-              <ThemedText type="code">src/app/explore.tsx</ThemedText>
-            </ThemedText>
-            <ThemedText type="small">
-              The layout file in <ThemedText type="code">src/app/_layout.tsx</ThemedText> sets up
-              the tab navigator.
-            </ThemedText>
-            <ExternalLink href="https://docs.expo.dev/router/introduction">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Android, iOS, and web support">
-            <ThemedView type="backgroundElement" style={styles.collapsibleContent}>
-              <ThemedText type="small">
-                You can open this project on Android, iOS, and the web. To open the web version,
-                press <ThemedText type="smallBold">w</ThemedText> in the terminal running this
-                project.
-              </ThemedText>
-              <Image
-                source={require('@/assets/images/tutorial-web.png')}
-                style={styles.imageTutorial}
-              />
-            </ThemedView>
-          </Collapsible>
-
-          <Collapsible title="Images">
-            <ThemedText type="small">
-              For static images, you can use the <ThemedText type="code">@2x</ThemedText> and{' '}
-              <ThemedText type="code">@3x</ThemedText> suffixes to provide files for different
-              screen densities.
-            </ThemedText>
-            <Image source={require('@/assets/images/react-logo.png')} style={styles.imageReact} />
-            <ExternalLink href="https://reactnative.dev/docs/images">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Light and dark mode components">
-            <ThemedText type="small">
-              This template has light and dark mode support. The{' '}
-              <ThemedText type="code">useColorScheme()</ThemedText> hook lets you inspect what the
-              user&apos;s current color scheme is, and so you can adjust UI colors accordingly.
-            </ThemedText>
-            <ExternalLink href="https://docs.expo.dev/develop/user-interface/color-themes/">
-              <ThemedText type="linkPrimary">Learn more</ThemedText>
-            </ExternalLink>
-          </Collapsible>
-
-          <Collapsible title="Animations">
-            <ThemedText type="small">
-              This template includes an example of an animated component. The{' '}
-              <ThemedText type="code">src/components/ui/collapsible.tsx</ThemedText> component uses
-              the powerful <ThemedText type="code">react-native-reanimated</ThemedText> library to
-              animate opening this hint.
-            </ThemedText>
-          </Collapsible>
-        </ThemedView>
-        {Platform.OS === 'web' && <WebBadge />}
-      </ThemedView>
-    </ScrollView>
+          ))}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  scrollView: {
+  safeArea: {
     flex: 1,
-  },
-  contentContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
+    backgroundColor: FigmaColors.background,
   },
   container: {
-    maxWidth: MaxContentWidth,
-    flexGrow: 1,
+    flex: 1,
   },
-  titleContainer: {
-    gap: Spacing.three,
+  header: {
+    flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.six,
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  centerText: {
-    textAlign: 'center',
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 2,
+      },
+    }),
+  },
+  headerTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: FigmaColors.text,
+    letterSpacing: -0.3,
+  },
+  headerPlaceholder: {
+    width: 40,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: BottomTabInset + 50,
+  },
+  introText: {
+    fontSize: 14,
+    color: FigmaColors.textSecondary,
+    marginBottom: 20,
+    lineHeight: 20,
+  },
+  cardsList: {
+    gap: 16,
+  },
+  categoryCard: {
+    borderRadius: 24,
+    padding: 20,
+    minHeight: 160,
+    justifyContent: 'space-between',
+    overflow: 'hidden',
+    position: 'relative',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.15,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 4,
+      },
+    }),
+  },
+  cardGlowOverlay: {
+    position: 'absolute',
+    top: -30,
+    right: -30,
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    backgroundColor: 'rgba(0, 177, 160, 0.08)',
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  illustrationContainer: {
+    width: 68,
+    height: 68,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  illustration: {
+    width: 52,
+    height: 52,
+  },
+  arrowIconWrapper: {
+    opacity: 0.9,
+  },
+  cardTextContent: {
+    gap: 6,
+  },
+  cardTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
+  },
+  cardSubtitle: {
+    fontSize: 13,
+    color: '#D1E1DF',
+    lineHeight: 18,
   },
   pressed: {
-    opacity: 0.7,
-  },
-  linkButton: {
-    flexDirection: 'row',
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.two,
-    borderRadius: Spacing.five,
-    justifyContent: 'center',
-    gap: Spacing.one,
-    alignItems: 'center',
-  },
-  sectionsWrapper: {
-    gap: Spacing.five,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.three,
-  },
-  collapsibleContent: {
-    alignItems: 'center',
-  },
-  imageTutorial: {
-    width: '100%',
-    aspectRatio: 296 / 171,
-    borderRadius: Spacing.three,
-    marginTop: Spacing.two,
-  },
-  imageReact: {
-    width: 100,
-    height: 100,
-    alignSelf: 'center',
+    opacity: 0.88,
+    transform: [{ scale: 0.985 }],
   },
 });

@@ -1,0 +1,584 @@
+import React, { useState } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TextInput,
+  Pressable,
+  Modal,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+
+interface HistoryItem {
+  id: string;
+  query: string;
+  date: string;
+  tone: string;
+  format: string;
+}
+
+const INITIAL_HISTORY: HistoryItem[] = [
+  {
+    id: '1',
+    query: 'Plan a 3-day budget trip to Istanbul for two under $350 total (excluding flights). Prefer public transit, must-see highlights, cheap eats, and a Google-Maps-ready route each day.',
+    date: '18-10-2025',
+    tone: 'Simple',
+    format: 'Steps',
+  },
+  {
+    id: '2',
+    query: 'My Toyota Corolla 2016 pulls slightly right and the steering vibrates at 90 km/h. Tires are 6 months old. Give me a diagnosis order, simple at-home checks, and when to visit a mechanic.',
+    date: '19-10-2025',
+    tone: 'Expert',
+    format: 'Checklist',
+  },
+  {
+    id: '3',
+    query: 'Create a 20-minute, no-equipment workout I can do every morning in a small apartment: warm-up, strength, mobility, finisher. Goal is posture and energy.',
+    date: '20-10-2025',
+    tone: 'Simple',
+    format: 'Steps',
+  },
+  {
+    id: '4',
+    query: 'My 1-year-old Labrador barks and whines at night for 10-15 minutes. Daytime walks: 2x30 min. Crate trained but restless. Design a 7-day plan to reduce barking.',
+    date: '21-10-2025',
+    tone: 'Simple',
+    format: 'Steps',
+  },
+];
+
+export default function HistoryScreen() {
+  const router = useRouter();
+  const [historyItems, setHistoryItems] = useState(INITIAL_HISTORY);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Modals & Selected Item
+  const [itemToDelete, setItemToDelete] = useState<HistoryItem | null>(null);
+  const [isDeleteAllModalVisible, setIsDeleteAllModalVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 2500);
+  };
+
+  const handleCopyPrompt = (text: string) => {
+    showToast('Prompt copied to clipboard');
+  };
+
+  const handleConfirmDeleteOne = () => {
+    if (itemToDelete) {
+      setHistoryItems((prev) => prev.filter((i) => i.id !== itemToDelete.id));
+      setItemToDelete(null);
+      showToast('Delete Successfully');
+    }
+  };
+
+  const handleConfirmDeleteAll = () => {
+    setHistoryItems([]);
+    setIsDeleteAllModalVisible(false);
+    showToast('Delete All Successfully');
+  };
+
+  const filteredItems = searchQuery.trim()
+    ? historyItems.filter((i) => i.query.toLowerCase().includes(searchQuery.toLowerCase()))
+    : historyItems;
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      {/* Header */}
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => router.back()}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
+        </Pressable>
+
+        <Text style={styles.headerTitle}>Prompt History</Text>
+
+        {historyItems.length > 0 ? (
+          <Pressable
+            onPress={() => setIsDeleteAllModalVisible(true)}
+            style={({ pressed }) => [styles.headerTrashButton, pressed && styles.pressed]}
+          >
+            <Ionicons name="trash-outline" size={24} color={FigmaColors.destructive} />
+          </Pressable>
+        ) : (
+          <View style={{ width: 40 }} />
+        )}
+      </View>
+
+      {/* Search Input */}
+      <View style={styles.searchBar}>
+        <Ionicons name="search-outline" size={20} color={FigmaColors.textMuted} style={{ marginRight: 10 }} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search history..."
+          placeholderTextColor={FigmaColors.textMuted}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+        />
+        {searchQuery.length > 0 && (
+          <Pressable onPress={() => setSearchQuery('')}>
+            <Ionicons name="close-circle" size={18} color={FigmaColors.textMuted} />
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {filteredItems.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons name="time-outline" size={48} color={FigmaColors.textMuted} />
+            <Text style={styles.emptyTitle}>No prompts found</Text>
+            <Text style={styles.emptySubtitle}>Your submitted prompts will appear here.</Text>
+          </View>
+        ) : (
+          <View style={styles.cardsList}>
+            {filteredItems.map((item) => (
+              <View key={item.id} style={styles.historyCard}>
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.questionBadge}>
+                    <Text style={styles.questionMarkText}>?</Text>
+                  </View>
+                  <Text style={styles.queryText} numberOfLines={3}>
+                    {item.query}
+                  </Text>
+                  <Pressable
+                    onPress={() => handleCopyPrompt(item.query)}
+                    style={styles.copyButton}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="copy-outline" size={18} color={FigmaColors.textSecondary} />
+                  </Pressable>
+                </View>
+
+                {/* Footer tags and date */}
+                <View style={styles.cardFooterRow}>
+                  <Text style={styles.dateText}>{item.date}</Text>
+                  <View style={styles.footerBadges}>
+                    <Text style={styles.metaBadgeText}>{item.tone}</Text>
+                    <Text style={styles.metaBadgeText}>{item.format}</Text>
+                  </View>
+                  <Pressable
+                    onPress={() => setItemToDelete(item)}
+                    style={styles.trashSmallButton}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Modal: Delete Single Prompt */}
+      <Modal
+        visible={itemToDelete !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setItemToDelete(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.dialogCard}>
+            <View style={styles.trashCircleBadge}>
+              <Ionicons name="trash-outline" size={28} color={FigmaColors.destructive} />
+            </View>
+
+            <Text style={styles.dialogTitle}>Delete this Prompt?</Text>
+            <Text style={styles.dialogSubtitle}>This action can't be undone.</Text>
+
+            {itemToDelete && (
+              <View style={styles.previewCard}>
+                <View style={styles.previewTopRow}>
+                  <View style={styles.questionSmallBadge}>
+                    <Text style={styles.questionSmallText}>?</Text>
+                  </View>
+                  <Text style={styles.previewQueryText} numberOfLines={3}>
+                    {itemToDelete.query}
+                  </Text>
+                </View>
+                <View style={styles.previewFooterRow}>
+                  <Text style={styles.previewDateText}>{itemToDelete.date}</Text>
+                  <Text style={styles.previewMetaText}>{itemToDelete.tone}</Text>
+                  <Text style={styles.previewMetaText}>{itemToDelete.format}</Text>
+                </View>
+              </View>
+            )}
+
+            <Pressable
+              onPress={handleConfirmDeleteOne}
+              style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.deletePrimaryText}>Delete Prompt</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setItemToDelete(null)}
+              style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal: Delete All Prompts */}
+      <Modal
+        visible={isDeleteAllModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsDeleteAllModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.dialogCard}>
+            <View style={styles.trashCircleBadge}>
+              <Ionicons name="trash-outline" size={28} color={FigmaColors.destructive} />
+            </View>
+
+            <Text style={styles.dialogTitle}>Delete All Prompt?</Text>
+            <Text style={styles.dialogSubtitle}>This action can't be undone.</Text>
+
+            <View style={styles.counterCard}>
+              <View style={styles.questionSmallBadge}>
+                <Text style={styles.questionSmallText}>?</Text>
+              </View>
+              <Text style={styles.counterLabel}>Total Prompts</Text>
+              <Text style={styles.counterNumber}>{historyItems.length}</Text>
+            </View>
+
+            <Pressable
+              onPress={handleConfirmDeleteAll}
+              style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.deletePrimaryText}>Delete All</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setIsDeleteAllModalVisible(false)}
+              style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <View style={styles.toastContainer}>
+          <Text style={styles.toastText}>{toastMessage}</Text>
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: FigmaColors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 2,
+      },
+    }),
+  },
+  headerTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: FigmaColors.text,
+    letterSpacing: -0.3,
+  },
+  headerTrashButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    marginHorizontal: 20,
+    paddingHorizontal: 16,
+    height: 48,
+    borderWidth: 1,
+    borderColor: '#D4E2E0',
+    marginBottom: 12,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: FigmaColors.text,
+  },
+  container: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: BottomTabInset + 40,
+  },
+  cardsList: {
+    gap: 14,
+  },
+  historyCard: {
+    backgroundColor: FigmaColors.cardTint,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#CDE5E2',
+    ...Shadows.card,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  questionBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: FigmaColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  questionMarkText: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  queryText: {
+    flex: 1,
+    fontSize: 13,
+    color: FigmaColors.text,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  copyButton: {
+    padding: 4,
+  },
+  cardFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderColor: 'rgba(0, 177, 160, 0.12)',
+  },
+  dateText: {
+    fontSize: 12,
+    color: FigmaColors.textMuted,
+  },
+  footerBadges: {
+    flexDirection: 'row',
+    gap: 16,
+  },
+  metaBadgeText: {
+    fontSize: 12,
+    color: FigmaColors.textSecondary,
+    fontWeight: '500',
+  },
+  trashSmallButton: {
+    padding: 4,
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    gap: 12,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: FigmaColors.text,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 28,
+    padding: 24,
+    alignItems: 'center',
+    ...Shadows.modal,
+  },
+  trashCircleBadge: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: FigmaColors.destructiveTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  dialogTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: FigmaColors.text,
+  },
+  dialogSubtitle: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  previewCard: {
+    width: '100%',
+    backgroundColor: '#EDF7F6',
+    borderRadius: 18,
+    padding: 14,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#D4EAE7',
+  },
+  previewTopRow: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'flex-start',
+  },
+  questionSmallBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: FigmaColors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  questionSmallText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  previewQueryText: {
+    flex: 1,
+    fontSize: 12,
+    color: FigmaColors.text,
+    lineHeight: 16,
+  },
+  previewFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 10,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderColor: 'rgba(0, 177, 160, 0.1)',
+  },
+  previewDateText: {
+    fontSize: 11,
+    color: FigmaColors.textMuted,
+  },
+  previewMetaText: {
+    fontSize: 11,
+    color: FigmaColors.textSecondary,
+  },
+  counterCard: {
+    width: '100%',
+    backgroundColor: '#FFF5F5',
+    borderRadius: 20,
+    paddingVertical: 18,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#FED7D7',
+    marginBottom: 20,
+    gap: 4,
+  },
+  counterLabel: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: FigmaColors.text,
+    marginTop: 4,
+  },
+  counterNumber: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: FigmaColors.text,
+  },
+  deletePrimaryButton: {
+    width: '100%',
+    backgroundColor: FigmaColors.destructive,
+    borderRadius: 16,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  deletePrimaryText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  cancelButton: {
+    paddingVertical: 10,
+  },
+  cancelText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: FigmaColors.destructive,
+  },
+  toastContainer: {
+    position: 'absolute',
+    bottom: BottomTabInset + 40,
+    alignSelf: 'center',
+    backgroundColor: '#1E293B',
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    borderRadius: 24,
+    ...Shadows.card,
+  },
+  toastText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.84,
+  },
+});
