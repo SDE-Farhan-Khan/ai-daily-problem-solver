@@ -31,7 +31,7 @@ export default function SettingsScreen() {
   };
 
   const handleReportProblem = () => {
-    showToast('Opening support reporter...');
+    showToast('Feedback submitted to support');
   };
 
   return (
@@ -41,6 +41,8 @@ export default function SettingsScreen() {
         <Pressable
           onPress={() => router.back()}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
         >
           <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
         </Pressable>
@@ -53,23 +55,6 @@ export default function SettingsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Pro Banner */}
-        <View style={styles.proBanner}>
-          <View style={styles.proBannerLeft}>
-            <Ionicons name="ribbon-outline" size={28} color="#FFFFFF" />
-            <View>
-              <Text style={styles.proBannerTitle}>Upgrade to Pro</Text>
-              <Text style={styles.proBannerSubtitle}>Unlimited fixes, ad-free & export PDF</Text>
-            </View>
-          </View>
-          <Pressable
-            onPress={() => showToast('Pro upgrade available soon')}
-            style={({ pressed }) => [styles.upgradePillButton, pressed && styles.pressed]}
-          >
-            <Text style={styles.upgradePillText}>Upgrade</Text>
-          </Pressable>
-        </View>
-
         {/* Section: App Preferences */}
         <Text style={styles.sectionHeader}>App Preferences</Text>
 
@@ -96,6 +81,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={handleShareApp}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Tell a Friend"
           >
             <View style={styles.prefLeft}>
               <View style={styles.prefIconWrapper}>
@@ -112,6 +99,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={handleReportProblem}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Report a Problem"
           >
             <View style={styles.prefLeft}>
               <View style={styles.prefIconWrapper}>
@@ -128,6 +117,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => showToast('Opening Terms of Service...')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Terms of Service"
           >
             <View style={styles.prefLeft}>
               <View style={styles.prefIconWrapper}>
@@ -144,6 +135,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => showToast('Opening Privacy Policy...')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Privacy Policy"
           >
             <View style={styles.prefLeft}>
               <View style={styles.prefIconWrapper}>
@@ -160,6 +153,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => setIsAboutModalVisible(true)}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="About App"
           >
             <View style={styles.prefLeft}>
               <View style={styles.prefIconWrapper}>
@@ -171,7 +166,7 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
-        <Text style={styles.appVersionFooter}>AI Daily Problem Solver • v1.0.0</Text>
+        <Text style={styles.appVersionFooter}>AI Daily Problem Solver • v1.0.0 Free Edition</Text>
       </ScrollView>
 
       {/* Modal: About App Screen */}
@@ -186,6 +181,8 @@ export default function SettingsScreen() {
             <Pressable
               onPress={() => setIsAboutModalVisible(false)}
               style={styles.backButton}
+              accessibilityRole="button"
+              accessibilityLabel="Back"
             >
               <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
             </Pressable>
@@ -193,7 +190,7 @@ export default function SettingsScreen() {
             <View style={{ width: 40 }} />
           </View>
 
-          <ScrollView contentContainerStyle={styles.aboutModalContent}>
+          <ScrollView contentContainerStyle={styles.aboutModalContent} showsVerticalScrollIndicator={false}>
             <View style={styles.aboutEmblemContainer}>
               <Image
                 source={require('@/assets/branding/logo-brain-wrench.png')}
@@ -275,46 +272,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingTop: 12,
     paddingBottom: BottomTabInset + 40,
-  },
-  proBanner: {
-    backgroundColor: FigmaColors.primary,
-    borderRadius: 24,
-    padding: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 24,
-    ...Shadows.raisedButton,
-  },
-  proBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-  },
-  proBannerTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  proBannerSubtitle: {
-    fontSize: 11,
-    color: '#E0F2F1',
-    marginTop: 2,
-  },
-  upgradePillButton: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    marginLeft: 10,
-  },
-  upgradePillText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: FigmaColors.primary,
   },
   sectionHeader: {
     fontSize: 16,
@@ -385,15 +344,15 @@ const styles = StyleSheet.create({
     width: 120,
     height: 120,
     borderRadius: 60,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: FigmaColors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     marginVertical: 16,
     ...Shadows.card,
   },
   aboutEmblem: {
-    width: 90,
-    height: 90,
+    width: 78,
+    height: 78,
   },
   aboutAppTitle: {
     fontSize: 22,

@@ -51,9 +51,11 @@ export default function CustomBottomTabBar({ state, navigateToTab }: CustomBotto
       <View style={styles.barContainer}>
         {visibleTabs.map((tab) => {
           // If on 'explore' or 'settings', treat 'index' as active ancestor
+          // If on 'loading' or 'result', treat 'ask-ai' as active ancestor
           const isFocused =
             tab.name === currentRouteName ||
-            (tab.name === 'index' && (currentRouteName === 'explore' || currentRouteName === 'settings'));
+            (tab.name === 'index' && (currentRouteName === 'explore' || currentRouteName === 'settings')) ||
+            (tab.name === 'ask-ai' && (currentRouteName === 'loading' || currentRouteName === 'result'));
 
           if (tab.isCenter) {
             return (

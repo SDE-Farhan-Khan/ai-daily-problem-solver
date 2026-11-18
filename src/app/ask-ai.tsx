@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,13 +33,12 @@ export default function AskAIScreen() {
 
   // Modals & Feedback
   const [isVoiceModalVisible, setIsVoiceModalVisible] = useState(false);
+  const [isOfflineModalVisible, setIsOfflineModalVisible] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [solutionResult, setSolutionResult] = useState<any | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
 
   // Soundwave animation mock for voice modal
-  const waveAnim = React.useRef(new Animated.Value(1)).current;
+  const waveAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     if (params.initialPrompt) {
@@ -51,13 +50,15 @@ export default function AskAIScreen() {
 
   useEffect(() => {
     if (isListening) {
-      Animated.loop(
+      const loop = Animated.loop(
         Animated.sequence([
           Animated.timing(waveAnim, { toValue: 1.4, duration: 400, useNativeDriver: true }),
           Animated.timing(waveAnim, { toValue: 0.8, duration: 400, useNativeDriver: true }),
           Animated.timing(waveAnim, { toValue: 1.1, duration: 300, useNativeDriver: true }),
         ])
-      ).start();
+      );
+      loop.start();
+      return () => loop.stop();
     } else {
       waveAnim.setValue(1);
     }
@@ -65,7 +66,7 @@ export default function AskAIScreen() {
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => setToastMessage(null), 2800);
   };
 
   const handleAttachPhoto = () => {
@@ -73,7 +74,6 @@ export default function AskAIScreen() {
       setAttachedImage(null);
       showToast('Photo removed');
     } else {
-      // Toggle demo attached photo
       setAttachedImage('https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400');
       showToast('Photo attached for analysis');
     }
@@ -87,38 +87,25 @@ export default function AskAIScreen() {
   const handleDoneVoice = () => {
     setIsListening(false);
     setIsVoiceModalVisible(false);
-    const spokenTranscript = 'My dishwasher leaves white spots on glasses and dishes. It also sounds louder than usual.';
+    const spokenTranscript = 'My dishwasher leaves white spots on glasses and dishes. The spots are hard to remove and make everything look cloudy. I\'ve tried...';
     setPrompt(spokenTranscript);
     showToast('Voice transcribed successfully');
   };
 
-  const handleGenerateSolution = () => {
+  const handleGetSolution = () => {
     if (!prompt.trim()) {
-      showToast('Please describe your problem first');
+      showToast('Fill the Required Field');
       return;
     }
 
-    setIsGenerating(true);
-    setTimeout(() => {
-      setIsGenerating(false);
-      setSolutionResult({
-        problemTitle: prompt.length > 50 ? `${prompt.substring(0, 50)}...` : prompt,
-        likelyCause: 'Hard-water mineral deposits & filter residue build-up',
-        whyThisHappens: 'High mineral content in water precipitates during high-temperature dry cycles, leaving chalky white calcium residue.',
-        tools: ['White Distilled Vinegar (1 cup)', 'Baking Soda (1/2 cup)', 'Soft Toothbrush / Cloth'],
-        steps: [
-          { title: 'Empty and clean the dishwasher filter', detail: 'Locate the circular filter under the spray arm, twist counter-clockwise to remove, and rinse under hot running water.' },
-          { title: 'Place a bowl of white vinegar on top rack', detail: 'Add 1 cup white vinegar in a dishwasher-safe glass bowl on the upper rack; run a full heavy-duty cycle with heated dry.' },
-          { title: 'Sprinkle baking soda on bottom tub', detail: 'Sprinkle 1/2 cup baking soda across the bottom basin, then run a short hot cycle for maximum shine.' },
-        ],
-        cautions: [
-          'Never mix vinegar with bleach-based detergents.',
-          'Ensure dishwasher is fully cooled before removing filter.',
-          'Use distilled white vinegar only, not apple cider vinegar.',
-        ],
-      });
-      showToast('Solution generated successfully!');
-    }, 1200);
+    // Navigate to Figma Loading Screen with animation and then to Result Screen
+    router.push({
+      pathname: '/loading',
+      params: {
+        prompt,
+        category: params.initialCategory || 'General Fix',
+      },
+    });
   };
 
   return (
@@ -139,14 +126,28 @@ export default function AskAIScreen() {
               <Text style={styles.headerTitle}>Ask AI</Text>
               <Text style={styles.headerSubtitle}>Describe Your Problem-Get A Step By Step Plan</Text>
             </View>
-            <Pressable
-              onPress={() => router.push('/history')}
-              style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Prompt History"
-            >
-              <Ionicons name="time-outline" size={26} color={FigmaColors.text} />
-            </Pressable>
+
+            <View style={styles.headerRightActions}>
+              {/* Trigger for demonstrating Offline Modal state */}
+              <Pressable
+                onPress={() => setIsOfflineModalVisible(true)}
+                style={styles.offlineDemoButton}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Simulate network offline state"
+              >
+                <Ionicons name="cloud-offline-outline" size={20} color={FigmaColors.textMuted} />
+              </Pressable>
+
+              <Pressable
+                onPress={() => router.push('/history')}
+                style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Prompt History"
+              >
+                <Ionicons name="time-outline" size={26} color={FigmaColors.text} />
+              </Pressable>
+            </View>
           </View>
 
           {/* Main Card */}
@@ -299,95 +300,20 @@ export default function AskAIScreen() {
               )}
             </View>
 
-            {/* Primary CTA Button */}
+            {/* Primary CTA Button -> Navigates to Loading Screen */}
             <Pressable
-              onPress={handleGenerateSolution}
-              disabled={isGenerating}
+              onPress={handleGetSolution}
               style={({ pressed }) => [
                 styles.submitButton,
-                isGenerating && styles.submitButtonDisabled,
                 pressed && styles.pressed,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Get AI Solution"
             >
               <Ionicons name="sparkles" size={20} color="#FFFFFF" style={styles.submitIcon} />
-              <Text style={styles.submitButtonText}>
-                {isGenerating ? 'Analyzing & Solving...' : 'Get AI Solution'}
-              </Text>
+              <Text style={styles.submitButtonText}>Get AI Solution</Text>
             </Pressable>
           </View>
-
-          {/* Generated Result View (Local Demo Preview) */}
-          {solutionResult && (
-            <View style={styles.solutionContainer}>
-              <View style={styles.solutionHeader}>
-                <Ionicons name="checkmark-circle" size={24} color={FigmaColors.primary} />
-                <Text style={styles.solutionTitle}>Here's Your Plan</Text>
-              </View>
-
-              {/* Likely Cause Card */}
-              <View style={styles.resultCard}>
-                <View style={styles.cardHeaderWithIcon}>
-                  <Ionicons name="water-outline" size={20} color={FigmaColors.primary} />
-                  <Text style={styles.resultCardTitle}>Most likely cause</Text>
-                </View>
-                <Text style={styles.causeText}>{solutionResult.likelyCause}</Text>
-                <Text style={styles.whyText}>{solutionResult.whyThisHappens}</Text>
-              </View>
-
-              {/* Tools & Materials Card */}
-              <View style={styles.resultCard}>
-                <Text style={styles.resultCardTitle}>Tools & Materials</Text>
-                {solutionResult.tools.map((t: string, idx: number) => (
-                  <View key={idx} style={styles.toolItemRow}>
-                    <Ionicons name="construct-outline" size={16} color={FigmaColors.primary} />
-                    <Text style={styles.toolText}>{t}</Text>
-                  </View>
-                ))}
-              </View>
-
-              {/* Guided Steps */}
-              <View style={styles.resultCard}>
-                <Text style={styles.resultCardTitle}>Step-by-Step Guided Plan</Text>
-                {solutionResult.steps.map((st: any, idx: number) => (
-                  <View key={idx} style={styles.stepItemRow}>
-                    <View style={styles.stepNumberBadge}>
-                      <Text style={styles.stepNumberText}>{idx + 1}</Text>
-                    </View>
-                    <View style={styles.stepContent}>
-                      <Text style={styles.stepTitle}>{st.title}</Text>
-                      <Text style={styles.stepDetail}>{st.detail}</Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-
-              {/* Safety & Cautions (Amber Warning Card from Figma) */}
-              <View style={styles.cautionCard}>
-                <View style={styles.cardHeaderWithIcon}>
-                  <Ionicons name="warning" size={20} color={FigmaColors.cautionAmber} />
-                  <Text style={styles.cautionTitle}>Safety & Cautions</Text>
-                </View>
-                {solutionResult.cautions.map((c: string, idx: number) => (
-                  <Text key={idx} style={styles.cautionBullet}>
-                    • {c}
-                  </Text>
-                ))}
-              </View>
-
-              <Pressable
-                onPress={() => {
-                  setSolutionResult(null);
-                  showToast('Saved to your Save List');
-                }}
-                style={({ pressed }) => [styles.savePlanButton, pressed && styles.pressed]}
-              >
-                <Ionicons name="bookmark-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
-                <Text style={styles.savePlanText}>Save Solution to List</Text>
-              </Pressable>
-            </View>
-          )}
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -460,6 +386,51 @@ export default function AskAIScreen() {
         </View>
       </Modal>
 
+      {/* Modal: You're Offline Connection Warning */}
+      <Modal
+        visible={isOfflineModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsOfflineModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.offlineModalCard}>
+            <Pressable
+              onPress={() => setIsOfflineModalVisible(false)}
+              style={styles.modalCloseButton}
+            >
+              <Ionicons name="close" size={22} color={FigmaColors.text} />
+            </Pressable>
+
+            <View style={styles.offlineIconCircle}>
+              <Ionicons name="cloud-offline" size={40} color={FigmaColors.primary} />
+            </View>
+
+            <Text style={styles.offlineTitle}>You're Offline</Text>
+            <Text style={styles.offlineSubtitle}>Please Connect to the Internet</Text>
+
+            <View style={styles.offlineInstructionsCard}>
+              <Text style={styles.offlineBullet}>
+                • Check your Wi-Fi or Mobile data connection.
+              </Text>
+              <Text style={styles.offlineBullet}>
+                • Ensure Airplane Mode is off.
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                setIsOfflineModalVisible(false);
+                showToast('Connection verified successfully');
+              }}
+              style={({ pressed }) => [styles.retryConnectionButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.retryConnectionText}>Retry Connection</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+
       {/* Toast Notification Pill */}
       {toastMessage && (
         <View style={styles.toastContainer}>
@@ -506,6 +477,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: FigmaColors.textSecondary,
     marginTop: 4,
+  },
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  offlineDemoButton: {
+    padding: 8,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   historyButton: {
     padding: 8,
@@ -648,131 +631,12 @@ const styles = StyleSheet.create({
     marginTop: 8,
     ...Shadows.raisedButton,
   },
-  submitButtonDisabled: {
-    opacity: 0.7,
-  },
   submitIcon: {
     marginRight: 8,
   },
   submitButtonText: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  solutionContainer: {
-    gap: 16,
-    marginBottom: 24,
-  },
-  solutionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
-  },
-  solutionTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: FigmaColors.text,
-  },
-  resultCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 18,
-    gap: 8,
-    ...Shadows.card,
-  },
-  cardHeaderWithIcon: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  resultCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: FigmaColors.text,
-  },
-  causeText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: FigmaColors.primaryDark,
-  },
-  whyText: {
-    fontSize: 13,
-    color: FigmaColors.textSecondary,
-    lineHeight: 18,
-  },
-  toolItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 4,
-  },
-  toolText: {
-    fontSize: 14,
-    color: FigmaColors.text,
-  },
-  stepItemRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 8,
-  },
-  stepNumberBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: FigmaColors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepNumberText: {
-    fontSize: 12,
-    color: '#FFFFFF',
-    fontWeight: '800',
-  },
-  stepContent: {
-    flex: 1,
-    gap: 4,
-  },
-  stepTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: FigmaColors.text,
-  },
-  stepDetail: {
-    fontSize: 13,
-    color: FigmaColors.textSecondary,
-    lineHeight: 18,
-  },
-  cautionCard: {
-    backgroundColor: FigmaColors.cautionBg,
-    borderRadius: 20,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    gap: 8,
-  },
-  cautionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: FigmaColors.cautionText,
-  },
-  cautionBullet: {
-    fontSize: 13,
-    color: FigmaColors.cautionText,
-    lineHeight: 19,
-  },
-  savePlanButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: FigmaColors.primaryDark,
-    borderRadius: 16,
-    height: 48,
-    marginTop: 4,
-  },
-  savePlanText: {
-    fontSize: 15,
-    fontWeight: '700',
     color: '#FFFFFF',
   },
   modalOverlay: {
@@ -784,7 +648,17 @@ const styles = StyleSheet.create({
   },
   voiceModalCard: {
     width: '100%',
-    maxWidth: 360,
+    maxWidth: 350,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 28,
+    padding: 24,
+    alignItems: 'center',
+    position: 'relative',
+    ...Shadows.modal,
+  },
+  offlineModalCard: {
+    width: '100%',
+    maxWidth: 350,
     backgroundColor: '#FFFFFF',
     borderRadius: 28,
     padding: 24,
@@ -868,6 +742,55 @@ const styles = StyleSheet.create({
   voiceHintText: {
     fontSize: 12,
     color: FigmaColors.textMuted,
+  },
+  offlineIconCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: '#E0F2F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+    marginBottom: 16,
+  },
+  offlineTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: FigmaColors.text,
+  },
+  offlineSubtitle: {
+    fontSize: 14,
+    color: FigmaColors.textSecondary,
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  offlineInstructionsCard: {
+    width: '100%',
+    backgroundColor: '#F8FAFA',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    gap: 8,
+  },
+  offlineBullet: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    lineHeight: 18,
+  },
+  retryConnectionButton: {
+    width: '100%',
+    backgroundColor: FigmaColors.primary,
+    borderRadius: 16,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryConnectionText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   toastContainer: {
     position: 'absolute',

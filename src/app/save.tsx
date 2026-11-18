@@ -6,9 +6,11 @@ import {
   ScrollView,
   Pressable,
   Image,
+  Modal,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 
@@ -21,6 +23,7 @@ interface SavedGuide {
   timeEstimate: string;
   progressPercent: number;
   illustration: any;
+  promptText: string;
 }
 
 const INITIAL_SAVED_GUIDES: SavedGuide[] = [
@@ -33,6 +36,7 @@ const INITIAL_SAVED_GUIDES: SavedGuide[] = [
     timeEstimate: '20-30 min',
     progressPercent: 50,
     illustration: require('@/assets/illustrations/tech.png'),
+    promptText: 'My laptop Wi-Fi keeps disconnecting every 10 minutes. How do I fix it?',
   },
   {
     id: '2',
@@ -43,16 +47,18 @@ const INITIAL_SAVED_GUIDES: SavedGuide[] = [
     timeEstimate: '10-20 min',
     progressPercent: 70,
     illustration: require('@/assets/illustrations/household.png'),
+    promptText: 'My ceiling fan wobbles on medium and high speeds. How to balance blades?',
   },
   {
     id: '3',
     title: 'Time management and household coordination',
     category: 'Productivity',
     format: 'Checklist',
-    difficulty: 'PRO',
+    difficulty: 'Advanced',
     timeEstimate: '20-40 min',
     progressPercent: 15,
     illustration: require('@/assets/illustrations/cooking.png'),
+    promptText: 'Create an efficient evening routine checklist for family chores and dinner prep.',
   },
   {
     id: '4',
@@ -63,11 +69,14 @@ const INITIAL_SAVED_GUIDES: SavedGuide[] = [
     timeEstimate: '15-25 min',
     progressPercent: 100,
     illustration: require('@/assets/illustrations/finance.png'),
+    promptText: 'Plan a practical 50/30/20 monthly budget for household expenses.',
   },
 ];
 
 export default function SaveScreen() {
+  const router = useRouter();
   const [savedGuides, setSavedGuides] = useState(INITIAL_SAVED_GUIDES);
+  const [itemToDelete, setItemToDelete] = useState<SavedGuide | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -75,9 +84,22 @@ export default function SaveScreen() {
     setTimeout(() => setToastMessage(null), 2500);
   };
 
-  const handleDeleteItem = (id: string) => {
-    setSavedGuides((prev) => prev.filter((g) => g.id !== id));
-    showToast('Removed from Save List');
+  const handleOpenGuide = (guide: SavedGuide) => {
+    router.push({
+      pathname: '/result',
+      params: {
+        prompt: guide.title,
+        category: guide.category,
+      },
+    });
+  };
+
+  const handleConfirmDelete = () => {
+    if (itemToDelete) {
+      setSavedGuides((prev) => prev.filter((g) => g.id !== itemToDelete.id));
+      setItemToDelete(null);
+      showToast('Delete Successfully');
+    }
   };
 
   return (
@@ -95,61 +117,134 @@ export default function SaveScreen() {
           Track your ongoing fixes, checklists, and saved AI guides.
         </Text>
 
-        <View style={styles.guidesList}>
-          {savedGuides.map((guide) => (
-            <View key={guide.id} style={styles.guideCard}>
-              <View style={styles.cardTopRow}>
-                {/* Thumbnail */}
-                <View style={styles.thumbnailWrapper}>
-                  <Image source={guide.illustration} style={styles.thumbnail} resizeMode="contain" />
-                </View>
+        {savedGuides.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="bookmark-outline" size={36} color={FigmaColors.primary} />
+            </View>
+            <Text style={styles.emptyTitle}>No Saved Guides</Text>
+            <Text style={styles.emptySubtitle}>
+              When you generate a solution or checklist, tap the bookmark icon to save it here.
+            </Text>
+            <Pressable
+              onPress={() => router.push('/ask-ai')}
+              style={({ pressed }) => [styles.emptyExploreButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Create a Plan with AI"
+            >
+              <Text style={styles.emptyExploreButtonText}>Create a Plan with AI</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.guidesList}>
+            {savedGuides.map((guide) => (
+              <View key={guide.id} style={styles.guideCard}>
+                {/* Main Card Clickable Body */}
+                <Pressable
+                  onPress={() => handleOpenGuide(guide)}
+                  style={({ pressed }) => [styles.cardMainPressable, pressed && styles.cardPressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open guide ${guide.title}`}
+                >
+                  {/* Thumbnail */}
+                  <View style={styles.thumbnailWrapper}>
+                    <Image source={guide.illustration} style={styles.thumbnail} resizeMode="contain" />
+                  </View>
 
-                {/* Info */}
-                <View style={styles.cardInfo}>
-                  <View style={styles.titleAndMenuRow}>
+                  {/* Info */}
+                  <View style={styles.cardInfo}>
                     <Text style={styles.guideTitle} numberOfLines={2}>
                       {guide.title}
                     </Text>
-                    <Pressable
-                      onPress={() => handleDeleteItem(guide.id)}
-                      style={styles.menuButton}
-                      hitSlop={8}
-                    >
-                      <Ionicons name="ellipsis-vertical" size={18} color={FigmaColors.textSecondary} />
-                    </Pressable>
-                  </View>
 
-                  {/* Badges */}
-                  <View style={styles.badgesRow}>
-                    <View style={styles.tagBadge}>
-                      <Text style={styles.tagText}>{guide.format}</Text>
+                    {/* Badges */}
+                    <View style={styles.badgesRow}>
+                      <View style={styles.tagBadge}>
+                        <Text style={styles.tagText}>{guide.format}</Text>
+                      </View>
+                      <View style={[styles.tagBadge, styles.difficultyBadge]}>
+                        <Text style={styles.difficultyText}>{guide.difficulty}</Text>
+                      </View>
+                      <Text style={styles.timeText}>{guide.timeEstimate}</Text>
                     </View>
-                    <View style={[styles.tagBadge, styles.difficultyBadge]}>
-                      <Text style={styles.difficultyText}>{guide.difficulty}</Text>
-                    </View>
-                    <Text style={styles.timeText}>{guide.timeEstimate}</Text>
-                  </View>
 
-                  {/* Progress Bar */}
-                  <View style={styles.progressContainer}>
-                    <View style={styles.progressBarTrack}>
-                      <View
-                        style={[
-                          styles.progressBarFill,
-                          { width: `${guide.progressPercent}%` },
-                        ]}
-                      />
+                    {/* Progress Bar */}
+                    <View style={styles.progressContainer}>
+                      <View style={styles.progressBarTrack}>
+                        <View
+                          style={[
+                            styles.progressBarFill,
+                            { width: `${guide.progressPercent}%` },
+                          ]}
+                        />
+                      </View>
+                      <Text style={styles.progressLabel}>
+                        {guide.progressPercent}% Complete
+                      </Text>
                     </View>
-                    <Text style={styles.progressLabel}>
-                      {guide.progressPercent}% Complete
-                    </Text>
                   </View>
-                </View>
+                </Pressable>
+
+                {/* Sibling Delete Action (Not nested) */}
+                <Pressable
+                  onPress={() => setItemToDelete(guide)}
+                  style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete ${guide.title}`}
+                >
+                  <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
+                </Pressable>
               </View>
-            </View>
-          ))}
-        </View>
+            ))}
+          </View>
+        )}
       </ScrollView>
+
+      {/* Modal: Delete Item Confirmation */}
+      <Modal
+        visible={itemToDelete !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setItemToDelete(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.dialogCard}>
+            <View style={styles.trashCircleBadge}>
+              <Ionicons name="trash-outline" size={28} color={FigmaColors.destructive} />
+            </View>
+
+            <Text style={styles.dialogTitle}>Remove from Saved?</Text>
+            <Text style={styles.dialogSubtitle}>You can always regenerate this plan anytime.</Text>
+
+            {itemToDelete && (
+              <View style={styles.previewSnippet}>
+                <Text style={styles.previewSnippetTitle} numberOfLines={2}>
+                  {itemToDelete.title}
+                </Text>
+              </View>
+            )}
+
+            <Pressable
+              onPress={handleConfirmDelete}
+              style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm delete"
+            >
+              <Text style={styles.deletePrimaryText}>Remove Guide</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setItemToDelete(null)}
+              style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel delete"
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
 
       {/* Toast Notification */}
       {toastMessage && (
@@ -197,6 +292,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
     padding: 16,
+    position: 'relative',
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -211,9 +307,17 @@ const styles = StyleSheet.create({
       },
     }),
   },
-  cardTopRow: {
+  cardMainPressable: {
     flexDirection: 'row',
     gap: 14,
+    paddingRight: 28, // Room for delete icon on the top right
+  },
+  deleteButton: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    padding: 6,
+    zIndex: 10,
   },
   thumbnailWrapper: {
     width: 64,
@@ -233,21 +337,11 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'space-between',
   },
-  titleAndMenuRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
   guideTitle: {
-    flex: 1,
     fontSize: 15,
     fontWeight: '700',
     color: FigmaColors.text,
     lineHeight: 20,
-  },
-  menuButton: {
-    padding: 2,
   },
   badgesRow: {
     flexDirection: 'row',
@@ -298,6 +392,119 @@ const styles = StyleSheet.create({
     color: FigmaColors.textMuted,
     textAlign: 'right',
   },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    gap: 12,
+  },
+  emptyIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#E0F2F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: FigmaColors.text,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    textAlign: 'center',
+    maxWidth: 280,
+    lineHeight: 18,
+  },
+  emptyExploreButton: {
+    backgroundColor: FigmaColors.primary,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 20,
+    marginTop: 8,
+    ...Shadows.raisedButton,
+  },
+  emptyExploreButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  dialogCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 28,
+    padding: 24,
+    alignItems: 'center',
+    ...Shadows.modal,
+  },
+  trashCircleBadge: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: FigmaColors.destructiveTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  dialogTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: FigmaColors.text,
+  },
+  dialogSubtitle: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    marginTop: 4,
+    marginBottom: 16,
+    textAlign: 'center',
+  },
+  previewSnippet: {
+    width: '100%',
+    backgroundColor: '#F8FAFA',
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  previewSnippetTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: FigmaColors.text,
+  },
+  deletePrimaryButton: {
+    width: '100%',
+    backgroundColor: FigmaColors.destructive,
+    borderRadius: 16,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  deletePrimaryText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  cancelButton: {
+    paddingVertical: 8,
+  },
+  cancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FigmaColors.destructive,
+  },
   toastContainer: {
     position: 'absolute',
     bottom: BottomTabInset + 40,
@@ -312,5 +519,11 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  cardPressed: {
+    opacity: 0.85,
+  },
+  pressed: {
+    opacity: 0.7,
   },
 });

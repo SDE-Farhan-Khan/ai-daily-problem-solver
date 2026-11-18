@@ -1,18 +1,18 @@
-import React, { useState } from 'react';
+import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TextInput,
-  Pressable,
   Modal,
   Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 
 interface HistoryItem {
   id: string;
@@ -72,6 +72,16 @@ export default function HistoryScreen() {
     showToast('Prompt copied to clipboard');
   };
 
+  const handleCardPress = (item: HistoryItem) => {
+    router.push({
+      pathname: '/result',
+      params: {
+        prompt: item.query,
+        category: 'History',
+      },
+    });
+  };
+
   const handleConfirmDeleteOne = () => {
     if (itemToDelete) {
       setHistoryItems((prev) => prev.filter((i) => i.id !== itemToDelete.id));
@@ -97,6 +107,8 @@ export default function HistoryScreen() {
         <Pressable
           onPress={() => router.back()}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
         >
           <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
         </Pressable>
@@ -107,6 +119,8 @@ export default function HistoryScreen() {
           <Pressable
             onPress={() => setIsDeleteAllModalVisible(true)}
             style={({ pressed }) => [styles.headerTrashButton, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Delete All Prompts"
           >
             <Ionicons name="trash-outline" size={24} color={FigmaColors.destructive} />
           </Pressable>
@@ -139,45 +153,73 @@ export default function HistoryScreen() {
       >
         {filteredItems.length === 0 ? (
           <View style={styles.emptyContainer}>
-            <Ionicons name="time-outline" size={48} color={FigmaColors.textMuted} />
-            <Text style={styles.emptyTitle}>No prompts found</Text>
-            <Text style={styles.emptySubtitle}>Your submitted prompts will appear here.</Text>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="time-outline" size={36} color={FigmaColors.primary} />
+            </View>
+            <Text style={styles.emptyTitle}>No prompts in history</Text>
+            <Text style={styles.emptySubtitle}>
+              When you ask AI for solutions, your questions and plans are archived here.
+            </Text>
+            <Pressable
+              onPress={() => router.push('/ask-ai')}
+              style={({ pressed }) => [styles.emptyAskButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Ask AI a Question"
+            >
+              <Text style={styles.emptyAskButtonText}>Ask AI a Question</Text>
+            </Pressable>
           </View>
         ) : (
           <View style={styles.cardsList}>
             {filteredItems.map((item) => (
               <View key={item.id} style={styles.historyCard}>
-                <View style={styles.cardHeaderRow}>
-                  <View style={styles.questionBadge}>
-                    <Text style={styles.questionMarkText}>?</Text>
+                {/* Main Card Clickable Body */}
+                <Pressable
+                  onPress={() => handleCardPress(item)}
+                  style={({ pressed }) => [styles.cardMainPressable, pressed && styles.cardPressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.query}
+                >
+                  <View style={styles.cardHeaderRow}>
+                    <View style={styles.questionBadge}>
+                      <Text style={styles.questionMarkText}>?</Text>
+                    </View>
+                    <Text style={styles.queryText} numberOfLines={3}>
+                      {item.query}
+                    </Text>
                   </View>
-                  <Text style={styles.queryText} numberOfLines={3}>
-                    {item.query}
-                  </Text>
-                  <Pressable
-                    onPress={() => handleCopyPrompt(item.query)}
-                    style={styles.copyButton}
-                    hitSlop={8}
-                  >
-                    <Ionicons name="copy-outline" size={18} color={FigmaColors.textSecondary} />
-                  </Pressable>
-                </View>
 
-                {/* Footer tags and date */}
-                <View style={styles.cardFooterRow}>
-                  <Text style={styles.dateText}>{item.date}</Text>
-                  <View style={styles.footerBadges}>
-                    <Text style={styles.metaBadgeText}>{item.tone}</Text>
-                    <Text style={styles.metaBadgeText}>{item.format}</Text>
+                  {/* Footer tags and date */}
+                  <View style={styles.cardFooterRow}>
+                    <Text style={styles.dateText}>{item.date}</Text>
+                    <View style={styles.footerBadges}>
+                      <Text style={styles.metaBadgeText}>{item.tone}</Text>
+                      <Text style={styles.metaBadgeText}>{item.format}</Text>
+                    </View>
                   </View>
-                  <Pressable
-                    onPress={() => setItemToDelete(item)}
-                    style={styles.trashSmallButton}
-                    hitSlop={8}
-                  >
-                    <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
-                  </Pressable>
-                </View>
+                </Pressable>
+
+                {/* Sibling Copy Action (Top Right) */}
+                <Pressable
+                  onPress={() => handleCopyPrompt(item.query)}
+                  style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy prompt"
+                >
+                  <Ionicons name="copy-outline" size={18} color={FigmaColors.textSecondary} />
+                </Pressable>
+
+                {/* Sibling Delete Action (Bottom Right) */}
+                <Pressable
+                  onPress={() => setItemToDelete(item)}
+                  style={({ pressed }) => [styles.trashSmallButton, pressed && styles.pressed]}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete item"
+                >
+                  <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
+                </Pressable>
               </View>
             ))}
           </View>
@@ -221,6 +263,8 @@ export default function HistoryScreen() {
             <Pressable
               onPress={handleConfirmDeleteOne}
               style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm delete"
             >
               <Text style={styles.deletePrimaryText}>Delete Prompt</Text>
             </Pressable>
@@ -228,6 +272,8 @@ export default function HistoryScreen() {
             <Pressable
               onPress={() => setItemToDelete(null)}
               style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel delete"
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
@@ -262,6 +308,8 @@ export default function HistoryScreen() {
             <Pressable
               onPress={handleConfirmDeleteAll}
               style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm delete all"
             >
               <Text style={styles.deletePrimaryText}>Delete All</Text>
             </Pressable>
@@ -269,6 +317,8 @@ export default function HistoryScreen() {
             <Pressable
               onPress={() => setIsDeleteAllModalVisible(false)}
               style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel delete all"
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
@@ -363,7 +413,25 @@ const styles = StyleSheet.create({
     padding: 16,
     borderWidth: 1,
     borderColor: '#CDE5E2',
+    position: 'relative',
     ...Shadows.card,
+  },
+  cardMainPressable: {
+    paddingRight: 28, // Leave room for top-right copy icon
+  },
+  copyButton: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    padding: 4,
+    zIndex: 10,
+  },
+  trashSmallButton: {
+    position: 'absolute',
+    bottom: 12,
+    right: 14,
+    padding: 4,
+    zIndex: 10,
   },
   cardHeaderRow: {
     flexDirection: 'row',
@@ -390,9 +458,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontWeight: '500',
   },
-  copyButton: {
-    padding: 4,
-  },
   cardFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -401,6 +466,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: 1,
     borderColor: 'rgba(0, 177, 160, 0.12)',
+    paddingRight: 28, // Leave room for bottom-right trash icon
   },
   dateText: {
     fontSize: 12,
@@ -415,14 +481,20 @@ const styles = StyleSheet.create({
     color: FigmaColors.textSecondary,
     fontWeight: '500',
   },
-  trashSmallButton: {
-    padding: 4,
-  },
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 60,
     gap: 12,
+  },
+  emptyIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#E0F2F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
   },
   emptyTitle: {
     fontSize: 18,
@@ -432,6 +504,22 @@ const styles = StyleSheet.create({
   emptySubtitle: {
     fontSize: 13,
     color: FigmaColors.textSecondary,
+    textAlign: 'center',
+    maxWidth: 280,
+    lineHeight: 18,
+  },
+  emptyAskButton: {
+    backgroundColor: FigmaColors.primary,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 20,
+    marginTop: 8,
+    ...Shadows.raisedButton,
+  },
+  emptyAskButtonText: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   modalOverlay: {
     flex: 1,
@@ -578,7 +666,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  cardPressed: {
+    opacity: 0.85,
+  },
   pressed: {
-    opacity: 0.84,
+    opacity: 0.7,
   },
 });
