@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -8,11 +8,14 @@ import {
   Platform,
   LayoutAnimation,
   UIManager,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import { getLatestSolution, getLatestImageUri } from '@/services/solution-store';
+import { SolutionResponse } from '@/services/solution-service';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -94,22 +97,72 @@ const RELATED_VIDEOS: VideoGuide[] = [
 
 export default function ResultScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ prompt?: string; category?: string }>();
+  const params = useLocalSearchParams<{ prompt?: string; category?: string; solutionId?: string }>();
+  const activeSolution = getLatestSolution();
+  const attachedImageUri = getLatestImageUri();
 
-  const [steps, setSteps] = useState(INITIAL_STEPS);
+  const initialStepsData = useMemo(() => {
+    if (activeSolution?.steps && activeSolution.steps.length > 0) {
+      return activeSolution.steps;
+    }
+    return INITIAL_STEPS;
+  }, [activeSolution]);
+
+  const [steps, setSteps] = useState(initialStepsData);
   const [isWhyExpanded, setIsWhyExpanded] = useState(false);
-  const [troubleOpen1, setTroubleOpen1] = useState(false);
-  const [troubleOpen2, setTroubleOpen2] = useState(false);
+  const [openTroubles, setOpenTroubles] = useState<Record<number, boolean>>({});
   const [isSaved, setIsSaved] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const problemPrompt =
+    activeSolution?.originalQuestion ||
     params.prompt ||
     "My Dishwasher leaves white spots on all my dishes and glasses. The spots are hard to remove and make everything look cloudy. I've tried...";
+
+  const activeTone = activeSolution?.responseLevel || 'Simple';
+  const activeFormat = activeSolution?.outputFormat || 'Steps';
+  const isDemoResponse = activeSolution?.isDemo ?? true;
+
+  const likelyCauseTitle =
+    activeSolution?.likelyCause?.title || 'Likely Hard-water mineral deposits';
+  const likelyCauseExplanation =
+    activeSolution?.likelyCause?.explanation ||
+    'Hard water contains dissolved calcium and magnesium. During the heated dry phase of your dishwasher, water evaporates rapidly, leaving insoluble mineral crystals bonded to glass surfaces.';
+
+  const toolsData = activeSolution?.toolsAndMaterials || [
+    { name: 'Rinse Aid' },
+    { name: 'White Distilled Vinegar (1–2 cups)' },
+    { name: 'Baking Soda (1/2 cup)' },
+    { name: 'Microfiber Cloth' },
+  ];
+
+  const safetyWarningsData = activeSolution?.safetyWarnings || [
+    'Never mix vinegar with bleach-based cleaners',
+    'Ensure dishwasher is cool before cleaning filter',
+    'Use only white vinegar, not other types',
+  ];
+
+  const troubleshootingData = activeSolution?.troubleshooting || [
+    {
+      question: 'Still seeing spots after cleaning?',
+      answer:
+        'Check your rinse aid dosage setting dial inside the dispenser door. Turn the dial from default 2 to 3 or 4 to increase rinse aid flow during hard water cycles.',
+    },
+    {
+      question: 'Spots are worse than before?',
+      answer:
+        "If spots don't wipe away with pure vinegar on a cloth, the glass may have permanent chemical etching from excess soft water or high heat. In that case, reduce wash temperatures.",
+    },
+  ];
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2500);
+  };
+
+  const toggleTrouble = (idx: number) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setOpenTroubles((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
   const toggleStepCheckbox = (id: string) => {
@@ -143,7 +196,13 @@ export default function ResultScreen() {
       {/* Top Header & Action Suite */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.navigate('/ask-ai');
+            }
+          }}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -202,17 +261,39 @@ export default function ResultScreen() {
       >
         {/* Card 1: Your Problem */}
         <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>Your Problem</Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={styles.cardSectionTitle}>Your Problem</Text>
+            {isDemoResponse && (
+              <View style={styles.demoTag}>
+                <Ionicons name="flask-outline" size={12} color="#0D9488" style={{ marginRight: 4 }} />
+                <Text style={styles.demoTagText}>Demo Backend</Text>
+              </View>
+            )}
+          </View>
           <Text style={styles.problemText}>{problemPrompt}</Text>
+
+          {attachedImageUri && (
+            <View style={styles.attachedImageContainer}>
+              <Image
+                source={{ uri: attachedImageUri }}
+                style={styles.attachedThumbnail}
+                resizeMode="cover"
+              />
+              <View style={styles.attachedImageTextContainer}>
+                <Text style={styles.attachedImageTitle}>Attached Reference Photo</Text>
+                <Text style={styles.attachedImageSubtitle}>Captured for problem diagnosis</Text>
+              </View>
+            </View>
+          )}
 
           <View style={styles.problemTagsRow}>
             <View style={styles.lockBadge}>
-              <Ionicons name="lock-closed" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
-              <Text style={styles.lockBadgeText}>Simple</Text>
+              <Ionicons name="sparkles" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+              <Text style={styles.lockBadgeText}>{activeTone}</Text>
             </View>
             <View style={styles.lockBadge}>
-              <Ionicons name="lock-closed" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
-              <Text style={styles.lockBadgeText}>Steps</Text>
+              <Ionicons name="list" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+              <Text style={styles.lockBadgeText}>{activeFormat}</Text>
             </View>
           </View>
         </View>
@@ -222,9 +303,7 @@ export default function ResultScreen() {
           <Text style={styles.cardSectionTitle}>Most likely cause</Text>
           <View style={styles.causeHeadlineRow}>
             <Ionicons name="water" size={22} color="#38BDF8" style={{ marginRight: 8 }} />
-            <Text style={styles.causeHighlightText}>
-              Likely Hard-water mineral deposits
-            </Text>
+            <Text style={styles.causeHighlightText}>{likelyCauseTitle}</Text>
           </View>
 
           <Pressable
@@ -244,9 +323,7 @@ export default function ResultScreen() {
 
           {isWhyExpanded && (
             <View style={styles.whyExpandedBox}>
-              <Text style={styles.whyExpandedText}>
-                Hard water contains dissolved calcium and magnesium. During the heated dry phase of your dishwasher, water evaporates rapidly, leaving insoluble mineral crystals bonded to glass surfaces.
-              </Text>
+              <Text style={styles.whyExpandedText}>{likelyCauseExplanation}</Text>
             </View>
           )}
         </View>
@@ -256,22 +333,24 @@ export default function ResultScreen() {
           <Text style={styles.cardSectionTitle}>Tools & Materials</Text>
 
           <View style={styles.toolsList}>
-            <View style={styles.toolRow}>
-              <Ionicons name="flask-outline" size={20} color={FigmaColors.primary} />
-              <Text style={styles.toolName}>Rinse Aid</Text>
-            </View>
-            <View style={styles.toolRow}>
-              <Ionicons name="water-outline" size={20} color={FigmaColors.primary} />
-              <Text style={styles.toolName}>White Distilled Vinegar (1–2 cups)</Text>
-            </View>
-            <View style={styles.toolRow}>
-              <Ionicons name="cube-outline" size={20} color={FigmaColors.primary} />
-              <Text style={styles.toolName}>Baking Soda (1/2 cup)</Text>
-            </View>
-            <View style={styles.toolRow}>
-              <Ionicons name="sparkles-outline" size={20} color={FigmaColors.primary} />
-              <Text style={styles.toolName}>Microfiber Cloth</Text>
-            </View>
+            {toolsData.map((tool, idx) => (
+              <View key={`${tool.name}-${idx}`} style={styles.toolRow}>
+                <Ionicons
+                  name={
+                    idx === 0
+                      ? 'flask-outline'
+                      : idx === 1
+                      ? 'water-outline'
+                      : idx === 2
+                      ? 'cube-outline'
+                      : 'sparkles-outline'
+                  }
+                  size={20}
+                  color={FigmaColors.primary}
+                />
+                <Text style={styles.toolName}>{tool.name}</Text>
+              </View>
+            ))}
           </View>
         </View>
 
@@ -338,15 +417,11 @@ export default function ResultScreen() {
           </View>
 
           <View style={styles.cautionBulletsList}>
-            <Text style={styles.cautionBulletText}>
-              • Never mix vinegar with bleach-based cleaners
-            </Text>
-            <Text style={styles.cautionBulletText}>
-              • Ensure dishwasher is cool before cleaning filter
-            </Text>
-            <Text style={styles.cautionBulletText}>
-              • Use only white vinegar, not other types
-            </Text>
+            {safetyWarningsData.map((warning, idx) => (
+              <Text key={`caution-${idx}`} style={styles.cautionBulletText}>
+                • {warning}
+              </Text>
+            ))}
           </View>
         </View>
 
@@ -354,53 +429,30 @@ export default function ResultScreen() {
         <View style={styles.card}>
           <Text style={styles.cardSectionTitle}>If it didn't work</Text>
 
-          {/* Accordion Item 1 */}
-          <Pressable
-            onPress={() => {
-              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-              setTroubleOpen1(!troubleOpen1);
-            }}
-            style={styles.troubleHeader}
-          >
-            <Text style={styles.troubleHeaderText}>Still seeing spots after cleaning?</Text>
-            <Ionicons
-              name={troubleOpen1 ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color={FigmaColors.textSecondary}
-            />
-          </Pressable>
-          {troubleOpen1 && (
-            <View style={styles.troubleContent}>
-              <Text style={styles.troubleBodyText}>
-                Check your rinse aid dosage setting dial inside the dispenser door. Turn the dial from default 2 to 3 or 4 to increase rinse aid flow during hard water cycles.
-              </Text>
-            </View>
-          )}
-
-          <View style={styles.troubleDivider} />
-
-          {/* Accordion Item 2 */}
-          <Pressable
-            onPress={() => {
-              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-              setTroubleOpen2(!troubleOpen2);
-            }}
-            style={styles.troubleHeader}
-          >
-            <Text style={styles.troubleHeaderText}>Spots are worse than before?</Text>
-            <Ionicons
-              name={troubleOpen2 ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color={FigmaColors.textSecondary}
-            />
-          </Pressable>
-          {troubleOpen2 && (
-            <View style={styles.troubleContent}>
-              <Text style={styles.troubleBodyText}>
-                If spots don't wipe away with pure vinegar on a cloth, the glass may have permanent chemical etching from excess soft water or high heat. In that case, reduce wash temperatures.
-              </Text>
-            </View>
-          )}
+          {troubleshootingData.map((item, idx) => {
+            const isOpen = !!openTroubles[idx];
+            return (
+              <View key={`trouble-${idx}`}>
+                {idx > 0 && <View style={styles.troubleDivider} />}
+                <Pressable
+                  onPress={() => toggleTrouble(idx)}
+                  style={styles.troubleHeader}
+                >
+                  <Text style={styles.troubleHeaderText}>{item.question}</Text>
+                  <Ionicons
+                    name={isOpen ? 'chevron-up' : 'chevron-down'}
+                    size={18}
+                    color={FigmaColors.textSecondary}
+                  />
+                </Pressable>
+                {isOpen && (
+                  <View style={styles.troubleContent}>
+                    <Text style={styles.troubleBodyText}>{item.answer}</Text>
+                  </View>
+                )}
+              </View>
+            );
+          })}
         </View>
 
         {/* Card 7: Related Guides (YouTube Links) */}
@@ -553,6 +605,27 @@ const styles = StyleSheet.create({
       },
     }),
   },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  demoTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#CCFBF1',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+  },
+  demoTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F766E',
+  },
   cardSectionTitle: {
     fontSize: 17,
     fontWeight: '800',
@@ -564,6 +637,36 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: FigmaColors.textSecondary,
     lineHeight: 22,
+  },
+  attachedImageContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFA',
+    borderRadius: 16,
+    padding: 10,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#E2EBEA',
+  },
+  attachedThumbnail: {
+    width: 52,
+    height: 52,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+    marginRight: 12,
+  },
+  attachedImageTextContainer: {
+    flex: 1,
+  },
+  attachedImageTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: FigmaColors.text,
+    marginBottom: 2,
+  },
+  attachedImageSubtitle: {
+    fontSize: 11,
+    color: FigmaColors.textSecondary,
   },
   problemTagsRow: {
     flexDirection: 'row',

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,23 +6,35 @@ import {
   Animated,
   Image,
   Platform,
+  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { FigmaColors, BottomTabInset } from '@/constants/theme';
+import { Ionicons } from '@expo/vector-icons';
+import { FigmaColors, Shadows } from '@/constants/theme';
+import { requestSolution, ResponseLevel, OutputFormat } from '@/services/solution-service';
+import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
 
 const STATUS_STEPS = [
-  'Checking safety & cost ...',
-  'Analyzing problem context & photo ...',
-  'Diagnosing probable root causes ...',
-  'Synthesizing step-by-step fix ...',
-  'Finalizing tools and cautions ...',
+  'Initializing AI solver...',
+  'Checking service configuration...',
+  'Analyzing problem context...',
+  'Preparing step-by-step plan...',
 ];
 
 export default function LoadingScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ prompt?: string; category?: string }>();
+  const params = useLocalSearchParams<{
+    prompt?: string;
+    category?: string;
+    responseLevel?: ResponseLevel;
+    format?: OutputFormat;
+    attachedImage?: string;
+  }>();
+
   const [statusIndex, setStatusIndex] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   // Animation values for concentric radar pulsing rings
   const pulseAnim1 = useRef(new Animated.Value(0.85)).current;
@@ -30,9 +42,11 @@ export default function LoadingScreen() {
   const opacityAnim1 = useRef(new Animated.Value(0.7)).current;
   const opacityAnim2 = useRef(new Animated.Value(0.5)).current;
 
-  useEffect(() => {
-    // Pulse animation loop
-    const pulseLoop = Animated.loop(
+  // Pulse animation reference
+  const pulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  const startAnimation = useCallback(() => {
+    pulseLoopRef.current = Animated.loop(
       Animated.parallel([
         Animated.sequence([
           Animated.timing(pulseAnim1, { toValue: 1.25, duration: 900, useNativeDriver: true }),
@@ -52,82 +66,179 @@ export default function LoadingScreen() {
         ]),
       ])
     );
-    pulseLoop.start();
+    pulseLoopRef.current.start();
+  }, [opacityAnim1, opacityAnim2, pulseAnim1, pulseAnim2]);
 
-    // Cycle status text every 700ms
-    const statusTimer = setInterval(() => {
-      setStatusIndex((prev) => (prev < STATUS_STEPS.length - 1 ? prev + 1 : prev));
-    }, 650);
+  const stopAnimation = useCallback(() => {
+    if (pulseLoopRef.current) {
+      pulseLoopRef.current.stop();
+    }
+  }, []);
 
-    // Transition to Result Screen after ~2.8s
-    const navTimer = setTimeout(() => {
+  const executeRequest = useCallback(async () => {
+    setIsLoading(true);
+    setErrorMessage(null);
+    setStatusIndex(0);
+    startAnimation();
+
+    const minDisplayTime = new Promise((resolve) => setTimeout(resolve, 1000));
+    const questionText = params.prompt || 'My Dishwasher leaves white spots on all my dishes and glasses.';
+
+    try {
+      // Execute request with minimum display timer for smooth animation
+      const [apiResult] = await Promise.all([
+        requestSolution({
+          question: questionText,
+          responseLevel: params.responseLevel || 'Simple',
+          category: params.category || 'Fix Household Problems',
+          outputFormat: params.format || 'Steps',
+          attachedImage: params.attachedImage,
+        }),
+        minDisplayTime,
+      ]);
+
+      // Cache the result in memory store for the result screen
+      setLatestSolution(apiResult);
+      setLatestImageUri(params.attachedImage || null);
+
+      stopAnimation();
+      setIsLoading(false);
+
+      // Transition to Result Screen
       router.replace({
         pathname: '/result',
         params: {
-          prompt: params.prompt || 'My Dishwasher leaves white spots on all my dishes and glasses.',
-          category: params.category || 'Household',
+          prompt: apiResult.originalQuestion,
+          category: apiResult.category || params.category || 'Household',
+          solutionId: apiResult.requestId,
         },
       });
-    }, 2800);
+    } catch (err: any) {
+      stopAnimation();
+      setIsLoading(false);
+      setErrorMessage(
+        err.message || 'AI service not configured yet. Backend integration will be connected in a future update.'
+      );
+    }
+  }, [params.attachedImage, params.category, params.format, params.prompt, params.responseLevel, router, startAnimation, stopAnimation]);
+
+  useEffect(() => {
+    let statusTimer: any = null;
+    if (isLoading) {
+      statusTimer = setInterval(() => {
+        setStatusIndex((prev) => (prev < STATUS_STEPS.length - 1 ? prev + 1 : prev));
+      }, 700);
+    }
 
     return () => {
-      pulseLoop.stop();
-      clearInterval(statusTimer);
-      clearTimeout(navTimer);
+      if (statusTimer) clearInterval(statusTimer);
     };
-  }, []);
+  }, [isLoading]);
+
+  useEffect(() => {
+    executeRequest();
+
+    return () => {
+      stopAnimation();
+    };
+  }, [executeRequest, stopAnimation]);
+
+  const handleGoBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.navigate('/ask-ai');
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
         {/* Title & Subtitle */}
         <View style={styles.header}>
-          <Text style={styles.mainTitle}>Working on your{'\n'}solution</Text>
+          <Text style={styles.mainTitle}>
+            {errorMessage ? 'AI Service\nNot Configured' : 'Working on your\nsolution'}
+          </Text>
           <Text style={styles.subtitle}>
-            Analyzing your prompt & photo{'\n'}this usually takes a few seconds.
+            {errorMessage
+              ? 'Backend integration is pending configuration.'
+              : 'Analyzing your prompt & photo\nthis usually takes a few seconds.'}
           </Text>
         </View>
 
-        {/* Central Radar Pulse Graphic */}
-        <View style={styles.radarContainer}>
-          {/* Outer Pulsing Ring 2 */}
-          <Animated.View
-            style={[
-              styles.radarRingOuter,
-              {
-                transform: [{ scale: pulseAnim2 }],
-                opacity: opacityAnim2,
-              },
-            ]}
-          />
+        {/* Central Graphic Area */}
+        {errorMessage ? (
+          <View style={styles.errorContainer}>
+            <View style={styles.errorIconCircle}>
+              <Ionicons name="construct-outline" size={44} color={FigmaColors.primary} />
+            </View>
 
-          {/* Middle Pulsing Ring 1 */}
-          <Animated.View
-            style={[
-              styles.radarRingMiddle,
-              {
-                transform: [{ scale: pulseAnim1 }],
-                opacity: opacityAnim1,
-              },
-            ]}
-          />
+            <Text style={styles.errorTitle}>AI Service Not Configured Yet</Text>
+            <Text style={styles.errorMessageText}>{errorMessage}</Text>
 
-          {/* Solid Central Teal Disc with Brain Graphic */}
-          <View style={styles.radarCoreDisc}>
-            <View style={styles.radarInnerDisc}>
-              <Image
-                source={require('@/assets/branding/brain-circuit.png')}
-                style={styles.brainGlyph}
-                resizeMode="contain"
-              />
+            <View style={styles.statusNoticeCard}>
+              <Ionicons name="information-circle-outline" size={18} color={FigmaColors.textSecondary} style={{ marginRight: 8, marginTop: 1 }} />
+              <Text style={styles.statusNoticeText}>
+                The AI problem-solving backend is not configured yet. Firebase backend integration will be connected in a future update.
+              </Text>
+            </View>
+
+            {/* Action Button */}
+            <View style={styles.errorActionsRow}>
+              <Pressable
+                onPress={handleGoBack}
+                style={({ pressed }) => [styles.primaryBackButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Go back to Ask AI"
+              >
+                <Ionicons name="arrow-back" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+                <Text style={styles.primaryBackText}>Go Back</Text>
+              </Pressable>
             </View>
           </View>
-        </View>
+        ) : (
+          <>
+            <View style={styles.radarContainer}>
+              {/* Outer Pulsing Ring 2 */}
+              <Animated.View
+                style={[
+                  styles.radarRingOuter,
+                  {
+                    transform: [{ scale: pulseAnim2 }],
+                    opacity: opacityAnim2,
+                  },
+                ]}
+              />
 
-        {/* Dynamic Status Text */}
-        <View style={styles.statusWrapper}>
-          <Text style={styles.statusText}>{STATUS_STEPS[statusIndex]}</Text>
-        </View>
+              {/* Middle Pulsing Ring 1 */}
+              <Animated.View
+                style={[
+                  styles.radarRingMiddle,
+                  {
+                    transform: [{ scale: pulseAnim1 }],
+                    opacity: opacityAnim1,
+                  },
+                ]}
+              />
+
+              {/* Solid Central Teal Disc with Brain Graphic */}
+              <View style={styles.radarCoreDisc}>
+                <View style={styles.radarInnerDisc}>
+                  <Image
+                    source={require('@/assets/branding/brain-circuit.png')}
+                    style={styles.brainGlyph}
+                    resizeMode="contain"
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* Dynamic Status Pill */}
+            <View style={styles.statusWrapper}>
+              <Text style={styles.statusText}>{STATUS_STEPS[statusIndex]}</Text>
+            </View>
+          </>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -140,23 +251,24 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: 36,
-    paddingBottom: BottomTabInset + 40,
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    paddingTop: 40,
+    paddingBottom: 48,
   },
   header: {
     alignItems: 'center',
-    gap: 12,
+    marginTop: 12,
   },
   mainTitle: {
-    fontSize: 26,
+    fontSize: 32,
     fontWeight: '800',
     color: FigmaColors.text,
     textAlign: 'center',
-    lineHeight: 34,
-    letterSpacing: -0.3,
+    letterSpacing: -0.5,
+    lineHeight: 40,
+    marginBottom: 12,
   },
   subtitle: {
     fontSize: 14,
@@ -169,7 +281,6 @@ const styles = StyleSheet.create({
     height: 240,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
     marginVertical: 20,
   },
   radarRingOuter: {
@@ -245,5 +356,77 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: FigmaColors.textSecondary,
     textAlign: 'center',
+  },
+  errorContainer: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    marginVertical: 16,
+    ...Shadows.card,
+  },
+  errorIconCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#E0F2F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  errorTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: FigmaColors.text,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  errorMessageText: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 16,
+  },
+  statusNoticeCard: {
+    flexDirection: 'row',
+    width: '100%',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 24,
+    alignItems: 'flex-start',
+  },
+  statusNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: FigmaColors.textSecondary,
+    lineHeight: 17,
+  },
+  errorActionsRow: {
+    width: '100%',
+  },
+  primaryBackButton: {
+    width: '100%',
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: FigmaColors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Shadows.raisedButton,
+  },
+  primaryBackText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  pressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.98 }],
   },
 });

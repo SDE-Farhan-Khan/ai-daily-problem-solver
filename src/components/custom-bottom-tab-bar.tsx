@@ -1,12 +1,13 @@
-import React from 'react';
-import { View, Text, StyleSheet, Pressable, Platform, Image } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, Pressable, Platform, Image, Keyboard } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors } from '@/constants/theme';
 
 export interface CustomBottomTabBarProps {
-  state: {
+  currentTab?: 'index' | 'ask-ai' | 'save';
+  state?: {
     index: number;
     routes: Array<{ key: string; name: string }>;
   };
@@ -23,26 +24,52 @@ export interface CustomBottomTabBarProps {
   };
 }
 
-export default function CustomBottomTabBar({ state, navigateToTab }: CustomBottomTabBarProps) {
+export default function CustomBottomTabBar({ currentTab, state, navigateToTab }: CustomBottomTabBarProps) {
   const safeAreaInsets = useSafeAreaInsets();
   const router = useRouter();
-  const currentRouteName = state.routes[state.index]?.name ?? 'index';
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'android' ? 'keyboardDidShow' : 'keyboardWillShow';
+    const hideEvent = Platform.OS === 'android' ? 'keyboardDidHide' : 'keyboardWillHide';
+
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  if (isKeyboardVisible) {
+    return null;
+  }
+
+  const currentRouteName = currentTab || (state ? state.routes[state.index]?.name : 'index') || 'index';
 
   // Tabs visible on the bottom bar
   const visibleTabs = [
-    { name: 'index', label: 'Home', icon: 'home-outline' as const, activeIcon: 'home' as const },
-    { name: 'ask-ai', label: 'ASK AI', isCenter: true },
-    { name: 'save', label: 'Save', icon: 'bookmark-outline' as const, activeIcon: 'bookmark' as const },
+    { name: 'index', label: 'Home', icon: 'home-outline' as const, activeIcon: 'home' as const, path: '/' },
+    { name: 'ask-ai', label: 'ASK AI', isCenter: true, path: '/ask-ai' },
+    { name: 'save', label: 'Save', icon: 'bookmark-outline' as const, activeIcon: 'bookmark' as const, path: '/save' },
   ];
 
-  const handleTabPress = (routeName: string, isFocused: boolean) => {
+  const handleTabPress = (tabItem: typeof visibleTabs[0], isFocused: boolean) => {
     if (isFocused) return;
 
-    const targetRoute = state.routes.find((r) => r.name === routeName);
-    if (navigateToTab && targetRoute) {
-      navigateToTab(targetRoute.key);
+    if (navigateToTab && state) {
+      const targetRoute = state.routes.find((r) => r.name === tabItem.name);
+      if (targetRoute) {
+        navigateToTab(targetRoute.key);
+        return;
+      }
+    }
+
+    if (tabItem.name === 'index') {
+      router.navigate('/');
     } else {
-      router.navigate(routeName as any);
+      router.navigate(tabItem.path as any);
     }
   };
 
@@ -50,18 +77,13 @@ export default function CustomBottomTabBar({ state, navigateToTab }: CustomBotto
     <View style={[styles.wrapper, { paddingBottom: Math.max(safeAreaInsets.bottom, 12) }]}>
       <View style={styles.barContainer}>
         {visibleTabs.map((tab) => {
-          // If on 'explore' or 'settings', treat 'index' as active ancestor
-          // If on 'loading' or 'result', treat 'ask-ai' as active ancestor
-          const isFocused =
-            tab.name === currentRouteName ||
-            (tab.name === 'index' && (currentRouteName === 'explore' || currentRouteName === 'settings')) ||
-            (tab.name === 'ask-ai' && (currentRouteName === 'loading' || currentRouteName === 'result'));
+          const isFocused = tab.name === currentRouteName;
 
           if (tab.isCenter) {
             return (
               <View key={tab.name} style={styles.centerTabContainer}>
                 <Pressable
-                  onPress={() => handleTabPress(tab.name, isFocused)}
+                  onPress={() => handleTabPress(tab, isFocused)}
                   style={({ pressed }) => [
                     styles.centerButton,
                     isFocused && styles.centerButtonActive,
@@ -70,6 +92,7 @@ export default function CustomBottomTabBar({ state, navigateToTab }: CustomBotto
                   accessibilityRole="button"
                   accessibilityState={isFocused ? { selected: true } : {}}
                   accessibilityLabel="Ask AI"
+                  focusable={false}
                 >
                   <View style={[styles.centerInnerCircle, isFocused && styles.centerInnerCircleActive]}>
                     <Image
@@ -89,7 +112,7 @@ export default function CustomBottomTabBar({ state, navigateToTab }: CustomBotto
           return (
             <Pressable
               key={tab.name}
-              onPress={() => handleTabPress(tab.name, isFocused)}
+              onPress={() => handleTabPress(tab, isFocused)}
               style={({ pressed }) => [
                 styles.tabItem,
                 pressed && styles.pressed,
@@ -97,6 +120,7 @@ export default function CustomBottomTabBar({ state, navigateToTab }: CustomBotto
               accessibilityRole="button"
               accessibilityState={isFocused ? { selected: true } : {}}
               accessibilityLabel={tab.label}
+              focusable={false}
             >
               <View style={[styles.iconContainer, isFocused && styles.activeIconContainer]}>
                 <Ionicons

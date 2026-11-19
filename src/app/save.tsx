@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 
 interface SavedGuide {
   id: string;
@@ -252,6 +253,9 @@ export default function SaveScreen() {
           <Text style={styles.toastText}>{toastMessage}</Text>
         </View>
       )}
+
+      {/* Floating Bottom Navigation Bar (Figma 3-Tab Bar) */}
+      <CustomBottomTabBar currentTab="save" />
     </SafeAreaView>
   );
 }

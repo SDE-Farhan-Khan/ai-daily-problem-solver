@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,8 @@ import {
   Pressable,
   Image,
   Platform,
+  TextInput,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -20,6 +22,7 @@ interface ExploreCategory {
   illustration: any;
   gradientBg: [string, string];
   defaultPrompt: string;
+  keywords: string[];
 }
 
 const CATEGORIES: ExploreCategory[] = [
@@ -30,6 +33,7 @@ const CATEGORIES: ExploreCategory[] = [
     illustration: require('@/assets/illustrations/household.png'),
     gradientBg: ['#1A2D37', '#101F27'],
     defaultPrompt: 'My sink is draining slowly and making gurgling noises. How do I fix it safely at home?',
+    keywords: ['plumbing', 'sink', 'leak', 'door', 'drain', 'toilet', 'pipe', 'dishwasher', 'repair', 'clean'],
   },
   {
     id: 'cooking',
@@ -38,6 +42,7 @@ const CATEGORIES: ExploreCategory[] = [
     illustration: require('@/assets/illustrations/cooking.png'),
     gradientBg: ['#322017', '#1D130D'],
     defaultPrompt: 'I have eggs, spinach, canned tomatoes, and rice. What is a quick, high-protein meal I can cook in 20 minutes?',
+    keywords: ['recipe', 'food', 'dinner', 'dinner', 'lunch', 'breakfast', 'diet', 'vegetables', 'meat', 'bake'],
   },
   {
     id: 'tech',
@@ -46,6 +51,7 @@ const CATEGORIES: ExploreCategory[] = [
     illustration: require('@/assets/illustrations/tech.png'),
     gradientBg: ['#0E2A34', '#071A21'],
     defaultPrompt: 'My laptop Wi-Fi keeps disconnecting every 10 minutes while on battery. How do I diagnose and fix this?',
+    keywords: ['wifi', 'internet', 'laptop', 'computer', 'phone', 'printer', 'router', 'windows', 'battery', 'device'],
   },
   {
     id: 'finance',
@@ -54,14 +60,30 @@ const CATEGORIES: ExploreCategory[] = [
     illustration: require('@/assets/illustrations/finance.png'),
     gradientBg: ['#132A26', '#0A1A17'],
     defaultPrompt: 'Create a simple 50/30/20 monthly budget breakdown and practical tips to reduce grocery spending by 15%.',
+    keywords: ['budget', 'money', 'save', 'saving', 'debt', 'bills', 'groceries', 'utilities', 'expenses', 'plan'],
   },
 ];
 
 export default function ExploreScreen() {
   const router = useRouter();
+  const searchInputRef = useRef<any>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const filteredCategories = useMemo(() => {
+    if (!searchQuery.trim()) return CATEGORIES;
+    const q = searchQuery.toLowerCase().trim();
+    return CATEGORIES.filter(
+      (cat) =>
+        cat.title.toLowerCase().includes(q) ||
+        cat.subtitle.toLowerCase().includes(q) ||
+        cat.defaultPrompt.toLowerCase().includes(q) ||
+        cat.keywords.some((k) => k.includes(q))
+    );
+  }, [searchQuery]);
 
   const handleSelectCategory = (category: ExploreCategory) => {
-    router.push({
+    Keyboard.dismiss();
+    router.navigate({
       pathname: '/ask-ai',
       params: {
         initialCategory: category.title,
@@ -70,11 +92,28 @@ export default function ExploreScreen() {
     });
   };
 
+  const handleAskDirect = () => {
+    Keyboard.dismiss();
+    router.navigate({
+      pathname: '/ask-ai',
+      params: {
+        initialPrompt: searchQuery.trim(),
+        initialCategory: 'General Fix',
+      },
+    });
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.navigate('/');
+            }
+          }}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -85,46 +124,115 @@ export default function ExploreScreen() {
         <View style={styles.headerPlaceholder} />
       </View>
 
+      {/* Search Bar - Clean View container so Android soft keyboard does not get dismissed by parent touch handlers */}
+      <View
+        style={styles.searchBar}
+        accessibilityRole="search"
+      >
+        <Ionicons name="search-outline" size={20} color={FigmaColors.textMuted} style={styles.searchIcon} />
+        <TextInput
+          ref={searchInputRef}
+          style={styles.searchInput}
+          placeholder="Search categories or problem topics..."
+          placeholderTextColor={FigmaColors.textMuted}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          returnKeyType="search"
+          blurOnSubmit={false}
+          onSubmitEditing={() => {
+            if (searchQuery.trim() && filteredCategories.length === 0) {
+              handleAskDirect();
+            }
+          }}
+        />
+        {searchQuery.length > 0 && (
+          <Pressable
+            onPress={() => {
+              setSearchQuery('');
+              Keyboard.dismiss();
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+          >
+            <Ionicons name="close-circle" size={18} color={FigmaColors.textMuted} />
+          </Pressable>
+        )}
+      </View>
+
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
       >
         <Text style={styles.introText}>
           Select a category to get guided step-by-step solutions, required tools, and safety cautions.
         </Text>
 
-        <View style={styles.cardsList}>
-          {CATEGORIES.map((cat) => (
+        {filteredCategories.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="search-outline" size={32} color={FigmaColors.textMuted} />
+            </View>
+            <Text style={styles.emptyTitle}>No categories match "{searchQuery}"</Text>
+            <Text style={styles.emptySubtitle}>
+              You can ask AI to solve this problem directly without a pre-set category.
+            </Text>
+
             <Pressable
-              key={cat.id}
-              onPress={() => handleSelectCategory(cat)}
-              style={({ pressed }) => [
-                styles.categoryCard,
-                { backgroundColor: cat.gradientBg[0] },
-                pressed && styles.pressed,
-              ]}
+              onPress={handleAskDirect}
+              style={({ pressed }) => [styles.askDirectButton, pressed && styles.pressed]}
               accessibilityRole="button"
-              accessibilityLabel={cat.title}
+              accessibilityLabel={`Ask AI about: ${searchQuery}`}
             >
-              <View style={styles.cardGlowOverlay} />
-
-              <View style={styles.cardHeaderRow}>
-                <View style={styles.illustrationContainer}>
-                  <Image source={cat.illustration} style={styles.illustration} resizeMode="contain" />
-                </View>
-                <View style={styles.arrowIconWrapper}>
-                  <Ionicons name="arrow-forward-circle" size={28} color={FigmaColors.primary} />
-                </View>
-              </View>
-
-              <View style={styles.cardTextContent}>
-                <Text style={styles.cardTitle}>{cat.title}</Text>
-                <Text style={styles.cardSubtitle}>{cat.subtitle}</Text>
-              </View>
+              <Ionicons name="sparkles" size={16} color="#FFFFFF" style={{ marginRight: 8 }} />
+              <Text style={styles.askDirectButtonText} numberOfLines={1}>
+                Ask AI: "{searchQuery}"
+              </Text>
             </Pressable>
-          ))}
-        </View>
+
+            <Pressable
+              onPress={() => setSearchQuery('')}
+              style={({ pressed }) => [styles.clearFilterButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.clearFilterText}>Clear search filter</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.cardsList}>
+            {filteredCategories.map((cat) => (
+              <Pressable
+                key={cat.id}
+                onPress={() => handleSelectCategory(cat)}
+                style={({ pressed }) => [
+                  styles.categoryCard,
+                  { backgroundColor: cat.gradientBg[0] },
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={cat.title}
+              >
+                <View style={styles.cardGlowOverlay} />
+
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.illustrationContainer}>
+                    <Image source={cat.illustration} style={styles.illustration} resizeMode="contain" />
+                  </View>
+                  <View style={styles.arrowIconWrapper}>
+                    <Ionicons name="arrow-forward-circle" size={28} color={FigmaColors.primary} />
+                  </View>
+                </View>
+
+                <View style={styles.cardTextContent}>
+                  <Text style={styles.cardTitle}>{cat.title}</Text>
+                  <Text style={styles.cardSubtitle}>{cat.subtitle}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -175,14 +283,94 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 8,
+    paddingTop: 4,
     paddingBottom: BottomTabInset + 50,
   },
   introText: {
     fontSize: 14,
     color: FigmaColors.textSecondary,
-    marginBottom: 20,
+    marginBottom: 16,
     lineHeight: 20,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    marginHorizontal: 20,
+    paddingHorizontal: 16,
+    height: 50,
+    borderWidth: 1.5,
+    borderColor: '#D4E2E0',
+    marginBottom: 12,
+    ...Shadows.card,
+  },
+  searchIcon: {
+    marginRight: 10,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: FigmaColors.text,
+    height: '100%',
+  },
+  emptyContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    marginTop: 8,
+    ...Shadows.card,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#F1F5F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: FigmaColors.text,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 18,
+  },
+  askDirectButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: FigmaColors.primary,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 20,
+    width: '100%',
+    marginBottom: 10,
+    ...Shadows.raisedButton,
+  },
+  askDirectButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    flexShrink: 1,
+  },
+  clearFilterButton: {
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  clearFilterText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: FigmaColors.textSecondary,
   },
   cardsList: {
     gap: 16,

@@ -11,11 +11,14 @@ import {
   Platform,
   KeyboardAvoidingView,
   Animated,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
@@ -32,6 +35,7 @@ export default function AskAIScreen() {
   const [isOptionsExpanded, setIsOptionsExpanded] = useState(true);
 
   // Modals & Feedback
+  const [isPhotoModalVisible, setIsPhotoModalVisible] = useState(false);
   const [isVoiceModalVisible, setIsVoiceModalVisible] = useState(false);
   const [isOfflineModalVisible, setIsOfflineModalVisible] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -62,21 +66,77 @@ export default function AskAIScreen() {
     } else {
       waveAnim.setValue(1);
     }
-  }, [isListening]);
+  }, [isListening, waveAnim]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 2800);
   };
 
-  const handleAttachPhoto = () => {
-    if (attachedImage) {
-      setAttachedImage(null);
-      showToast('Photo removed');
-    } else {
-      setAttachedImage('https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=400');
-      showToast('Photo attached for analysis');
+  const handleOpenCamera = async () => {
+    try {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Camera Permission Required',
+          'Camera access is required to capture photos of your problem. Please grant camera permission in your device settings.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setAttachedImage(result.assets[0].uri);
+        setIsPhotoModalVisible(false);
+        showToast('Photo captured & attached (local preview)');
+      }
+    } catch (err) {
+      console.error('Camera error:', err);
+      showToast('Could not open camera');
     }
+  };
+
+  const handleOpenGallery = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Gallery Permission Required',
+          'Photo library access is required to select photos. Please grant gallery permission in your device settings.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setAttachedImage(result.assets[0].uri);
+        setIsPhotoModalVisible(false);
+        showToast('Photo selected from gallery (local preview)');
+      }
+    } catch (err) {
+      console.error('Gallery error:', err);
+      showToast('Could not open photo gallery');
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    setAttachedImage(null);
+    setIsPhotoModalVisible(false);
+    showToast('Photo removed');
   };
 
   const handleOpenVoice = () => {
@@ -87,7 +147,8 @@ export default function AskAIScreen() {
   const handleDoneVoice = () => {
     setIsListening(false);
     setIsVoiceModalVisible(false);
-    const spokenTranscript = 'My dishwasher leaves white spots on glasses and dishes. The spots are hard to remove and make everything look cloudy. I\'ve tried...';
+    const spokenTranscript =
+      "My dishwasher leaves white spots on glasses and dishes. The spots are hard to remove and make everything look cloudy. I've tried...";
     setPrompt(spokenTranscript);
     showToast('Voice transcribed successfully');
   };
@@ -98,12 +159,15 @@ export default function AskAIScreen() {
       return;
     }
 
-    // Navigate to Figma Loading Screen with animation and then to Result Screen
+    // Navigate to Figma Loading Screen which calls backend API and transitions to Result Screen
     router.push({
       pathname: '/loading',
       params: {
-        prompt,
+        prompt: prompt.trim(),
+        responseLevel: selectedTone,
+        format: selectedOutput,
         category: params.initialCategory || 'General Fix',
+        attachedImage: attachedImage || undefined,
       },
     });
   };
@@ -172,10 +236,16 @@ export default function AskAIScreen() {
                   style={styles.imagePreview}
                   resizeMode="cover"
                 />
+                <View style={styles.imageBadgeOverlay}>
+                  <Ionicons name="image-outline" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+                  <Text style={styles.imageBadgeText}>Photo attached</Text>
+                </View>
                 <Pressable
-                  onPress={() => setAttachedImage(null)}
+                  onPress={handleRemovePhoto}
                   style={styles.removeImageBadge}
                   hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove photo"
                 >
                   <Ionicons name="close" size={14} color="#FFFFFF" />
                 </Pressable>
@@ -197,14 +267,14 @@ export default function AskAIScreen() {
               </Pressable>
 
               <Pressable
-                onPress={handleAttachPhoto}
+                onPress={() => setIsPhotoModalVisible(true)}
                 style={({ pressed }) => [
                   styles.actionIconButton,
                   attachedImage && styles.actionIconButtonActive,
                   pressed && styles.pressed,
                 ]}
                 accessibilityRole="button"
-                accessibilityLabel="Attach photo"
+                accessibilityLabel="Attach photo options"
               >
                 <Ionicons
                   name={attachedImage ? 'camera' : 'camera-outline'}
@@ -316,6 +386,97 @@ export default function AskAIScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Photo Source Picker Modal (Camera vs Gallery) */}
+      <Modal
+        visible={isPhotoModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsPhotoModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.photoModalCard}>
+            <Pressable
+              onPress={() => setIsPhotoModalVisible(false)}
+              style={styles.modalCloseButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close photo menu"
+            >
+              <Ionicons name="close" size={22} color={FigmaColors.text} />
+            </Pressable>
+
+            <View style={styles.photoModalIconCircle}>
+              <Ionicons name="camera" size={32} color={FigmaColors.primary} />
+            </View>
+
+            <Text style={styles.photoModalTitle}>Attach Problem Photo</Text>
+            <Text style={styles.photoModalSubtitle}>
+              Take a photo or choose from your gallery to help diagnose the issue.
+            </Text>
+
+            <View style={styles.photoModalOptionsList}>
+              <Pressable
+                onPress={handleOpenCamera}
+                style={({ pressed }) => [styles.photoOptionItem, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Take Photo with Camera"
+              >
+                <View style={styles.photoOptionIconCircle}>
+                  <Ionicons name="camera-outline" size={22} color={FigmaColors.primary} />
+                </View>
+                <View style={styles.photoOptionTextWrapper}>
+                  <Text style={styles.photoOptionTitle}>Take Photo</Text>
+                  <Text style={styles.photoOptionDescription}>Capture using device camera</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+              </Pressable>
+
+              <Pressable
+                onPress={handleOpenGallery}
+                style={({ pressed }) => [styles.photoOptionItem, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Choose from Photo Gallery"
+              >
+                <View style={styles.photoOptionIconCircle}>
+                  <Ionicons name="images-outline" size={22} color={FigmaColors.primary} />
+                </View>
+                <View style={styles.photoOptionTextWrapper}>
+                  <Text style={styles.photoOptionTitle}>Choose from Gallery</Text>
+                  <Text style={styles.photoOptionDescription}>Select from device photos</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+              </Pressable>
+
+              {attachedImage && (
+                <Pressable
+                  onPress={handleRemovePhoto}
+                  style={({ pressed }) => [styles.photoOptionItemDestructive, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove Current Photo"
+                >
+                  <View style={[styles.photoOptionIconCircle, styles.photoOptionIconCircleDestructive]}>
+                    <Ionicons name="trash-outline" size={20} color={FigmaColors.destructive} />
+                  </View>
+                  <View style={styles.photoOptionTextWrapper}>
+                    <Text style={styles.photoOptionTitleDestructive}>Remove Current Photo</Text>
+                    <Text style={styles.photoOptionDescription}>Clear the attached image</Text>
+                  </View>
+                  <Ionicons name="close" size={18} color={FigmaColors.destructive} />
+                </Pressable>
+              )}
+            </View>
+
+            <Pressable
+              onPress={() => setIsPhotoModalVisible(false)}
+              style={({ pressed }) => [styles.photoCancelButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel photo selection"
+            >
+              <Text style={styles.photoCancelButtonText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
 
       {/* Voice Modal ("Speak Your Problem") */}
       <Modal
@@ -437,6 +598,9 @@ export default function AskAIScreen() {
           <Text style={styles.toastText}>{toastMessage}</Text>
         </View>
       )}
+
+      {/* Floating Bottom Navigation Bar (Figma 3-Tab Bar) */}
+      <CustomBottomTabBar currentTab="ask-ai" />
     </SafeAreaView>
   );
 }
@@ -509,13 +673,29 @@ const styles = StyleSheet.create({
   },
   imagePreviewWrapper: {
     marginTop: 12,
-    width: 68,
-    height: 68,
+    width: 80,
+    height: 80,
     borderRadius: 14,
     overflow: 'hidden',
     position: 'relative',
     borderWidth: 1.5,
     borderColor: '#D4E8E6',
+  },
+  imageBadgeOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    paddingVertical: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   imagePreview: {
     width: '100%',
@@ -645,6 +825,107 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
+  },
+  photoModalCard: {
+    width: '100%',
+    maxWidth: 350,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 28,
+    padding: 24,
+    alignItems: 'center',
+    position: 'relative',
+    ...Shadows.modal,
+  },
+  photoModalIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#E0F2F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+    marginBottom: 12,
+  },
+  photoModalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: FigmaColors.text,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  photoModalSubtitle: {
+    fontSize: 13,
+    color: FigmaColors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 18,
+  },
+  photoModalOptionsList: {
+    width: '100%',
+    gap: 10,
+    marginBottom: 16,
+  },
+  photoOptionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFA',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  photoOptionItemDestructive: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderRadius: 16,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#FEE2E2',
+  },
+  photoOptionIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#E0F2F1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  photoOptionIconCircleDestructive: {
+    backgroundColor: '#FEE2E2',
+  },
+  photoOptionTextWrapper: {
+    flex: 1,
+  },
+  photoOptionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FigmaColors.text,
+    marginBottom: 2,
+  },
+  photoOptionTitleDestructive: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FigmaColors.destructive,
+    marginBottom: 2,
+  },
+  photoOptionDescription: {
+    fontSize: 12,
+    color: FigmaColors.textSecondary,
+  },
+  photoCancelButton: {
+    width: '100%',
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoCancelButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: FigmaColors.textSecondary,
   },
   voiceModalCard: {
     width: '100%',

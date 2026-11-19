@@ -105,7 +105,13 @@ export default function HistoryScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.navigate('/ask-ai');
+            }
+          }}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -154,20 +160,41 @@ export default function HistoryScreen() {
         {filteredItems.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconCircle}>
-              <Ionicons name="time-outline" size={36} color={FigmaColors.primary} />
+              <Ionicons
+                name={searchQuery.trim() ? 'search-outline' : 'time-outline'}
+                size={36}
+                color={FigmaColors.primary}
+              />
             </View>
-            <Text style={styles.emptyTitle}>No prompts in history</Text>
-            <Text style={styles.emptySubtitle}>
-              When you ask AI for solutions, your questions and plans are archived here.
+            <Text style={styles.emptyTitle}>
+              {searchQuery.trim()
+                ? `No results for "${searchQuery}"`
+                : 'No prompts in history'}
             </Text>
-            <Pressable
-              onPress={() => router.push('/ask-ai')}
-              style={({ pressed }) => [styles.emptyAskButton, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Ask AI a Question"
-            >
-              <Text style={styles.emptyAskButtonText}>Ask AI a Question</Text>
-            </Pressable>
+            <Text style={styles.emptySubtitle}>
+              {searchQuery.trim()
+                ? 'Try a different search term or clear the filter.'
+                : 'When you ask AI for solutions, your questions and plans are archived here.'}
+            </Text>
+            {searchQuery.trim() ? (
+              <Pressable
+                onPress={() => setSearchQuery('')}
+                style={({ pressed }) => [styles.emptyAskButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Clear Search"
+              >
+                <Text style={styles.emptyAskButtonText}>Clear Search</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => router.push('/ask-ai')}
+                style={({ pressed }) => [styles.emptyAskButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="Ask AI a Question"
+              >
+                <Text style={styles.emptyAskButtonText}>Ask AI a Question</Text>
+              </Pressable>
+            )}
           </View>
         ) : (
           <View style={styles.cardsList}>

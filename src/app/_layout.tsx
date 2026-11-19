@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Image, Animated } from 'react-native';
-import { Tabs } from 'expo-router';
+import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
-import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 import { FigmaColors } from '@/constants/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -32,67 +31,22 @@ export default function RootLayout() {
   return (
     <View style={styles.container}>
       <StatusBar style="dark" />
-      <Tabs
-        tabBar={(props) => <CustomBottomTabBar {...props} />}
+      <Stack
         screenOptions={{
           headerShown: false,
-          sceneStyle: { backgroundColor: FigmaColors.background },
+          contentStyle: { backgroundColor: FigmaColors.background },
+          animation: 'slide_from_right',
         }}
       >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Home',
-          }}
-        />
-        <Tabs.Screen
-          name="ask-ai"
-          options={{
-            title: 'ASK AI',
-          }}
-        />
-        <Tabs.Screen
-          name="save"
-          options={{
-            title: 'Save',
-          }}
-        />
-        <Tabs.Screen
-          name="explore"
-          options={{
-            href: null,
-            title: 'Explore More',
-          }}
-        />
-        <Tabs.Screen
-          name="history"
-          options={{
-            href: null,
-            title: 'Prompt History',
-          }}
-        />
-        <Tabs.Screen
-          name="settings"
-          options={{
-            href: null,
-            title: 'Settings',
-          }}
-        />
-        <Tabs.Screen
-          name="loading"
-          options={{
-            href: null,
-            title: 'Loading',
-          }}
-        />
-        <Tabs.Screen
-          name="result"
-          options={{
-            href: null,
-            title: 'Plan Result',
-          }}
-        />
-      </Tabs>
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Screen name="ask-ai" options={{ animation: 'none' }} />
+        <Stack.Screen name="save" options={{ animation: 'none' }} />
+        <Stack.Screen name="explore" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="history" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="loading" options={{ animation: 'fade' }} />
+        <Stack.Screen name="result" options={{ animation: 'slide_from_right' }} />
+      </Stack>
 
       {/* Branded Splash Screen Overlay (Figma Splash Screen) */}
       {isSplashVisible && (
