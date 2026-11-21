@@ -4,6 +4,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { FigmaColors } from '@/constants/theme';
+import { ensureGuestAuthenticated } from '@/services/auth';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -14,6 +15,11 @@ export default function RootLayout() {
   useEffect(() => {
     // Hide native splash immediately and transition to React Native animated branded splash
     SplashScreen.hideAsync().catch(() => {});
+
+    // Ensure persistent anonymous guest authentication session on app startup
+    ensureGuestAuthenticated().catch((err) => {
+      console.warn('[RootLayout] Anonymous auth startup initialization error:', err);
+    });
 
     const timer = setTimeout(() => {
       Animated.timing(splashOpacity, {
