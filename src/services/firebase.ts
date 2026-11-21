@@ -1,4 +1,5 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { getFirestore, Firestore } from 'firebase/firestore';
 
 /**
  * Firebase configuration for ai-daily-problem-solver-dev
@@ -20,5 +21,10 @@ export const firebaseConfig = {
 export const app: FirebaseApp = getApps().length === 0
   ? initializeApp(firebaseConfig)
   : getApp();
+
+/**
+ * Initialize Cloud Firestore instance for database operations.
+ */
+export const db: Firestore = getFirestore(app);
 
 export default app;
