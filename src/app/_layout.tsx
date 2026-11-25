@@ -6,6 +6,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { FigmaColors } from '@/constants/theme';
 import { ensureGuestAuthenticated } from '@/services/auth';
 import { ensureUserProfile } from '@/services/user-service';
+import { initializeFirebaseAppCheck, verifyAppCheckToken } from '@/services/app-check';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -22,6 +23,20 @@ export default function RootLayout() {
       .then((uid) => ensureUserProfile(uid))
       .catch((err) => {
         console.warn('[RootLayout] Startup auth/profile initialization error:', err);
+      });
+
+    // Initialize Firebase App Check once on startup for Expo Go
+    initializeFirebaseAppCheck()
+      .then(() => verifyAppCheckToken())
+      .then((result) => {
+        if (result.success) {
+          console.log('[RootLayout] Firebase App Check verified successfully.');
+        } else {
+          console.warn('[RootLayout] Firebase App Check verification notice:', result.error);
+        }
+      })
+      .catch((err) => {
+        console.warn('[RootLayout] App Check startup initialization error:', err?.message || err);
       });
 
     const timer = setTimeout(() => {

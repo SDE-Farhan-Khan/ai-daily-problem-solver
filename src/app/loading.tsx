@@ -117,7 +117,7 @@ export default function LoadingScreen() {
       stopAnimation();
       setIsLoading(false);
       setErrorMessage(
-        err.message || 'AI service not configured yet. Backend integration will be connected in a future update.'
+        err.message || 'Unable to generate solution. Please check your connection and try again.'
       );
     }
   }, [params.attachedImage, params.category, params.format, params.prompt, params.responseLevel, router, startAnimation, stopAnimation]);
@@ -157,11 +157,11 @@ export default function LoadingScreen() {
         {/* Title & Subtitle */}
         <View style={styles.header}>
           <Text style={styles.mainTitle}>
-            {errorMessage ? 'AI Service\nNot Configured' : 'Working on your\nsolution'}
+            {errorMessage ? 'Unable to Generate\nSolution' : 'Working on your\nsolution'}
           </Text>
           <Text style={styles.subtitle}>
             {errorMessage
-              ? 'Backend integration is pending configuration.'
+              ? 'A temporary issue occurred while processing your request.'
               : 'Analyzing your prompt & photo\nthis usually takes a few seconds.'}
           </Text>
         </View>
@@ -173,13 +173,13 @@ export default function LoadingScreen() {
               <Ionicons name="construct-outline" size={44} color={FigmaColors.primary} />
             </View>
 
-            <Text style={styles.errorTitle}>AI Service Not Configured Yet</Text>
+            <Text style={styles.errorTitle}>Generation Notice</Text>
             <Text style={styles.errorMessageText}>{errorMessage}</Text>
 
             <View style={styles.statusNoticeCard}>
               <Ionicons name="information-circle-outline" size={18} color={FigmaColors.textSecondary} style={{ marginRight: 8, marginTop: 1 }} />
               <Text style={styles.statusNoticeText}>
-                The AI problem-solving backend is not configured yet. Firebase backend integration will be connected in a future update.
+                Please verify your device connection or tap Go Back to try again with your prompt.
               </Text>
             </View>
 
