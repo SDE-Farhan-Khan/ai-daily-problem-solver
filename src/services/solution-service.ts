@@ -1,16 +1,22 @@
 /**
  * Solution Service Interface & Firebase AI Integration
  *
- * Provides real AI problem-solving solutions using Firebase AI Logic
- * with the Gemini Developer API and App Check attestation.
+ * Provides real, adaptive AI problem-solving and informational responses
+ * using Firebase AI Logic with the Gemini Developer API and App Check attestation.
  */
 
-import { app } from './firebase';
-import { initializeFirebaseAppCheck } from './app-check';
 import { getAI, getGenerativeModel, GoogleAIBackend, Schema } from 'firebase/ai';
+import { initializeFirebaseAppCheck } from './app-check';
+import { app } from './firebase';
 
 export type ResponseLevel = 'Simple' | 'Detailed' | 'Expert';
 export type OutputFormat = 'Steps' | 'Checklist' | 'Other';
+export type ResponseType =
+  | 'explanation'
+  | 'how_to'
+  | 'troubleshooting'
+  | 'comparison'
+  | 'creative';
 
 export interface SolutionRequest {
   question: string;
@@ -44,15 +50,18 @@ export interface SolutionResponse {
   responseLevel: ResponseLevel;
   category?: string;
   outputFormat?: OutputFormat;
-  solutionSummary: string;
-  likelyCause: {
+  responseType: ResponseType;
+  directAnswer: string;
+  solutionSummary?: string;
+  likelyCause?: {
     title: string;
     explanation: string;
   };
-  toolsAndMaterials: ToolItem[];
-  steps: StepItem[];
-  safetyWarnings: string[];
-  troubleshooting: TroubleshootingItem[];
+  toolsAndMaterials?: ToolItem[];
+  steps?: StepItem[];
+  keyPoints?: string[];
+  safetyWarnings?: string[];
+  troubleshooting?: TroubleshootingItem[];
   isDemo: boolean;
   createdAt: string;
 }
@@ -72,19 +81,30 @@ export class ServiceNotConfiguredError extends Error {
 }
 
 /**
- * Strict JSON schema for model-constrained output decoding.
- * Guarantees Gemini outputs JSON matching this exact structure.
+ * Adaptive JSON schema for model-constrained output decoding.
+ * Only responseType and directAnswer are required; context-dependent
+ * sections (likelyCause, tools, steps, warnings, troubleshooting, keyPoints)
+ * are optional and must only be populated when relevant to the question.
  */
-const solutionSchema = Schema.object({
+const adaptiveSolutionSchema = Schema.object({
   properties: {
+    responseType: Schema.string({
+      description:
+        'Category of response: "explanation" (definitions, concepts, facts), "how_to" (guides, DIY, cooking, cleaning), "troubleshooting" (malfunctions, errors, repairs), "comparison" (comparing alternatives), or "creative" (brainstorming, ideas).',
+    }),
+    directAnswer: Schema.string({
+      description:
+        'Immediate, direct answer addressing the user question in plain language without delay.',
+    }),
     solutionSummary: Schema.string({
-      description: '1-2 sentence high-level overview of the diagnostic and solution plan.',
+      description: 'Optional brief summary or context overview.',
     }),
     likelyCause: Schema.object({
       properties: {
-        title: Schema.string({ description: 'Short descriptive headline of the likely root cause.' }),
-        explanation: Schema.string({ description: 'Clear explanation of why this issue happens.' }),
+        title: Schema.string({ description: 'Short descriptive headline of the likely root cause (troubleshooting only).' }),
+        explanation: Schema.string({ description: 'Clear explanation of why this issue occurs (troubleshooting only).' }),
       },
+      optionalProperties: ['title', 'explanation'],
     }),
     toolsAndMaterials: Schema.array({
       items: Schema.object({
@@ -97,42 +117,73 @@ const solutionSchema = Schema.object({
       items: Schema.object({
         properties: {
           title: Schema.string({ description: 'Actionable step title.' }),
-          detail: Schema.string({ description: 'Detailed instruction on how to execute this step safely.' }),
+          detail: Schema.string({ description: 'Specific instructions on how to perform this step.' }),
         },
+        optionalProperties: ['detail'],
       }),
     }),
+    keyPoints: Schema.array({
+      items: Schema.string({ description: 'Important highlight or key takeaway (ideal for explanations and concepts).' }),
+    }),
     safetyWarnings: Schema.array({
-      items: Schema.string({ description: 'Important safety warning or thing to avoid.' }),
+      items: Schema.string({ description: 'Genuine safety precaution or hazard to avoid (only if actual risks exist).' }),
     }),
     troubleshooting: Schema.array({
       items: Schema.object({
         properties: {
-          question: Schema.string({ description: 'Troubleshooting question or failure symptom.' }),
-          answer: Schema.string({ description: 'Remedy or next check to perform if step fails.' }),
+          question: Schema.string({ description: 'Common follow-up problem symptom.' }),
+          answer: Schema.string({ description: 'Remedy or next check to perform.' }),
         },
       }),
     }),
   },
+  optionalProperties: [
+    'solutionSummary',
+    'likelyCause',
+    'toolsAndMaterials',
+    'steps',
+    'keyPoints',
+    'safetyWarnings',
+    'troubleshooting',
+  ],
 });
 
-const SYSTEM_INSTRUCTIONS = `You are an expert AI Daily Problem Solver assistant.
-Your job is to analyze the user's everyday problem and generate a step-by-step diagnostic and troubleshooting action plan.
+const SYSTEM_INSTRUCTIONS = `You are an intelligent, adaptive AI Daily Problem Solver assistant.
+Your goal is to answer the user's specific query directly, accurately, and contextually.
 
-Response Level Instructions:
-- Simple: Direct, plain everyday language, short clear sentences, minimal technical jargon.
+ADAPT YOUR RESPONSE TO THE QUERY TYPE:
+1. "explanation": Conceptual, definitional, factual, or "What/Why/Who" questions (e.g. "What is English?", "Why is the sky blue?").
+   - Give a direct, comprehensive explanation immediately in "directAnswer".
+   - Use "keyPoints" for bulleted takeaways, origins, or helpful context.
+   - Do NOT generate repair steps, tools, troubleshooting, likely causes, or artificial safety warnings.
+2. "how_to": Actionable tasks, cleaning, DIY, cooking, or procedures (e.g. "How do I remove coffee stains from my cup?").
+   - Summarize the best approach in "directAnswer".
+   - Provide "toolsAndMaterials" (actual needed household items or tools).
+   - Provide "steps" (practical, numbered action steps).
+   - Provide "safetyWarnings" ONLY if genuine hazards exist (e.g. don't scratch surface, don't mix chemicals).
+   - Provide "troubleshooting" for stubborn cases or alternative remedies.
+3. "troubleshooting": Malfunctions, faults, errors, or damage (e.g. "Dishwasher leaves white spots", "Car won't start").
+   - Summarize root diagnosis in "directAnswer".
+   - Identify "likelyCause" (title & explanation).
+   - Provide "toolsAndMaterials" and "steps".
+   - Provide "safetyWarnings" and "troubleshooting" for common follow-up issues.
+4. "comparison" or "creative":
+   - Provide direct guidance in "directAnswer" and structured points in "keyPoints" or "steps".
+
+Tone & Depth Control:
+- Simple: Direct, plain everyday language, short clear sentences, minimal jargon.
 - Detailed: Comprehensive guidance, thorough background explanation, clear technical steps.
 - Expert: Advanced diagnostic order, root-cause depth, professional trade-level checks.
 
-Response Format Instructions:
-- Steps: Sequential, step-by-step numbered action instructions.
-- Checklist: Quick actionable checklist items.
-- Other: Structured guidance tailored directly to the problem.
+Format Preferences:
+- Steps / Checklist: Use sequential steps ONLY when the question is an actionable process or procedure. Never distort a conceptual question (like "What is English?") into artificial steps.
+- Other: Clean, structured layout.
 
-Return only valid JSON adhering to the specified schema.`;
+CRITICAL: Return strictly valid JSON conforming to the schema without markdown fences or backticks.`;
 
 /**
- * Robust JSON extraction helper that handles raw JSON, markdown-fenced JSON,
- * or responses containing preamble/postamble conversational text.
+ * Robust JSON extraction helper handling raw JSON, markdown fences,
+ * and surrounding conversational text.
  */
 function extractJson(text: string): string {
   const trimmed = text.trim();
@@ -160,8 +211,8 @@ function extractJson(text: string): string {
 }
 
 /**
- * Request real AI solution using Firebase AI Logic and the Gemini Developer API.
- * Includes ~30s timeout, responseSchema constraint, and graceful error mapping.
+ * Request real, adaptive AI solution using Firebase AI Logic and the Gemini Developer API.
+ * Single request with ~30s timeout and graceful error mapping.
  */
 export async function requestSolution(
   request: SolutionRequest
@@ -172,12 +223,12 @@ export async function requestSolution(
   }
 
   // Construct structured user prompt
-  const userPrompt = `User Problem: ${question}
-Category: ${request.category || 'General Repair & Fix'}
-Response Level: ${request.responseLevel || 'Simple'}
-Output Format: ${request.outputFormat || 'Steps'}
+  const userPrompt = `User Prompt: ${question}
+Category: ${request.category || 'General'}
+Requested Tone: ${request.responseLevel || 'Simple'}
+Requested Format: ${request.outputFormat || 'Steps'}
 
-Please diagnose this issue and generate the structured solution plan JSON now.`;
+Please diagnose or answer this prompt adaptively and generate the structured JSON now.`;
 
   // 30-second timeout promise
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
@@ -197,7 +248,7 @@ Please diagnose this issue and generate the structured solution plan JSON now.`;
       model: 'gemini-3.5-flash-lite',
       generationConfig: {
         responseMimeType: 'application/json',
-        responseSchema: solutionSchema,
+        responseSchema: adaptiveSolutionSchema,
         temperature: 0.3,
       },
       systemInstruction: SYSTEM_INSTRUCTIONS,
@@ -214,7 +265,7 @@ Please diagnose this issue and generate the structured solution plan JSON now.`;
           model: 'gemini-3.8-flash',
           generationConfig: {
             responseMimeType: 'application/json',
-            responseSchema: solutionSchema,
+            responseSchema: adaptiveSolutionSchema,
             temperature: 0.3,
           },
           systemInstruction: SYSTEM_INSTRUCTIONS,
@@ -243,54 +294,104 @@ Please diagnose this issue and generate the structured solution plan JSON now.`;
     // Safe diagnostic logging (no private user content, no tokens)
     console.log('[SolutionService] Response parsed successfully. Top-level keys:', Object.keys(parsed));
 
-    // Normalize and validate steps
-    const steps: StepItem[] = Array.isArray(parsed.steps) && parsed.steps.length > 0
-      ? parsed.steps.map((s: any, idx: number) => {
-          const title = typeof s === 'string' ? s : String(s?.title || `Step ${idx + 1}`);
+    // Validate responseType
+    const validTypes: ResponseType[] = ['explanation', 'how_to', 'troubleshooting', 'comparison', 'creative'];
+    const responseType: ResponseType = validTypes.includes(parsed.responseType)
+      ? parsed.responseType
+      : 'explanation';
+
+    const directAnswer = String(
+      parsed.directAnswer || parsed.solutionSummary || 'Direct answer could not be generated.'
+    ).trim();
+
+    // Normalize likelyCause only if troubleshooting / how_to
+    let likelyCause: { title: string; explanation: string } | undefined;
+    if (
+      parsed.likelyCause &&
+      typeof parsed.likelyCause === 'object' &&
+      parsed.likelyCause.title &&
+      parsed.likelyCause.explanation &&
+      (responseType === 'troubleshooting' || responseType === 'how_to')
+    ) {
+      likelyCause = {
+        title: String(parsed.likelyCause.title).trim(),
+        explanation: String(parsed.likelyCause.explanation).trim(),
+      };
+    }
+
+    // Normalize tools only if practical task
+    let toolsAndMaterials: ToolItem[] | undefined;
+    if (Array.isArray(parsed.toolsAndMaterials) && parsed.toolsAndMaterials.length > 0 && responseType !== 'explanation') {
+      const items = parsed.toolsAndMaterials
+        .map((t: any) => ({
+          name: typeof t === 'string' ? t.trim() : String(t?.name || '').trim(),
+        }))
+        .filter((t: ToolItem) => t.name.length > 0);
+      if (items.length > 0) {
+        toolsAndMaterials = items;
+      }
+    }
+
+    // Normalize steps only if practical how_to/troubleshooting/comparison
+    let steps: StepItem[] | undefined;
+    if (Array.isArray(parsed.steps) && parsed.steps.length > 0 && responseType !== 'explanation') {
+      const parsedSteps = parsed.steps
+        .map((s: any, idx: number) => {
+          const title = typeof s === 'string' ? s.trim() : String(s?.title || '').trim();
           const detail = typeof s === 'object' && s?.detail ? String(s.detail).trim() : undefined;
           return {
             id: `s${idx + 1}`,
-            title: title.trim(),
+            title,
             detail: detail || undefined,
             completed: false,
             expanded: idx === 0,
           };
         })
-      : [
-          {
-            id: 's1',
-            title: 'Primary Action',
-            detail: typeof parsed.solutionSummary === 'string' ? parsed.solutionSummary : 'Inspect the problem area carefully.',
-            completed: false,
-            expanded: true,
-          },
-        ];
+        .filter((s: StepItem) => s.title.length > 0);
+      if (parsedSteps.length > 0) {
+        steps = parsedSteps;
+      }
+    }
 
-    // Normalize and validate tools and materials
-    const toolsAndMaterials: ToolItem[] = Array.isArray(parsed.toolsAndMaterials)
-      ? parsed.toolsAndMaterials.map((t: any) => ({
-          name: typeof t === 'string' ? t.trim() : String(t?.name || 'Standard tools').trim(),
+    // Normalize keyPoints for explanations/comparisons
+    let keyPoints: string[] | undefined;
+    if (Array.isArray(parsed.keyPoints) && parsed.keyPoints.length > 0) {
+      const points = parsed.keyPoints.map((p: any) => String(p).trim()).filter(Boolean);
+      if (points.length > 0) {
+        keyPoints = points;
+      }
+    }
+
+    // Normalize safetyWarnings only if genuine warnings provided and not an abstract question
+    let safetyWarnings: string[] | undefined;
+    if (Array.isArray(parsed.safetyWarnings) && parsed.safetyWarnings.length > 0 && responseType !== 'explanation') {
+      const warnings = parsed.safetyWarnings.map((w: any) => String(w).trim()).filter(Boolean);
+      if (warnings.length > 0) {
+        safetyWarnings = warnings;
+      }
+    }
+
+    // Normalize troubleshooting only if genuine items and relevant
+    let troubleshooting: TroubleshootingItem[] | undefined;
+    if (Array.isArray(parsed.troubleshooting) && parsed.troubleshooting.length > 0 && responseType !== 'explanation') {
+      const items = parsed.troubleshooting
+        .map((item: any) => ({
+          question: String(item?.question || '').trim(),
+          answer: String(item?.answer || '').trim(),
         }))
-      : [];
+        .filter((i: TroubleshootingItem) => i.question.length > 0 && i.answer.length > 0);
+      if (items.length > 0) {
+        troubleshooting = items;
+      }
+    }
 
-    // Normalize and validate safety warnings
-    const safetyWarnings: string[] = Array.isArray(parsed.safetyWarnings) && parsed.safetyWarnings.length > 0
-      ? parsed.safetyWarnings.map((w: any) => String(w).trim()).filter(Boolean)
-      : ['Exercise caution and consult a certified technician if unsure.'];
-
-    // Normalize and validate troubleshooting
-    const troubleshooting: TroubleshootingItem[] = Array.isArray(parsed.troubleshooting)
-      ? parsed.troubleshooting.map((item: any) => ({
-          question: String(item?.question || 'Still having issues?').trim(),
-          answer: String(item?.answer || 'Check appliance manufacturer guide or repeat earlier steps.').trim(),
-        }))
-      : [];
-
-    console.log('[SolutionService] Normalized data counts:', {
-      steps: steps.length,
-      tools: toolsAndMaterials.length,
-      warnings: safetyWarnings.length,
-      troubleshoot: troubleshooting.length,
+    console.log('[SolutionService] Normalized responseType:', responseType, {
+      hasDirectAnswer: Boolean(directAnswer),
+      hasLikelyCause: Boolean(likelyCause),
+      toolsCount: toolsAndMaterials?.length ?? 0,
+      stepsCount: steps?.length ?? 0,
+      keyPointsCount: keyPoints?.length ?? 0,
+      warningsCount: safetyWarnings?.length ?? 0,
     });
 
     const solutionResponse: SolutionResponse = {
@@ -299,16 +400,16 @@ Please diagnose this issue and generate the structured solution plan JSON now.`;
       responseLevel: request.responseLevel || 'Simple',
       category: request.category || 'General',
       outputFormat: request.outputFormat || 'Steps',
-      solutionSummary: String(parsed.solutionSummary || 'Step-by-step resolution plan generated by Gemini AI.').trim(),
-      likelyCause: {
-        title: String(parsed.likelyCause?.title || 'Identified Primary Cause').trim(),
-        explanation: String(parsed.likelyCause?.explanation || 'Root cause determined from problem context.').trim(),
-      },
+      responseType,
+      directAnswer,
+      solutionSummary: parsed.solutionSummary ? String(parsed.solutionSummary).trim() : undefined,
+      likelyCause,
       toolsAndMaterials,
       steps,
+      keyPoints,
       safetyWarnings,
       troubleshooting,
-      isDemo: false, // Genuine real AI response
+      isDemo: false,
       createdAt: new Date().toISOString(),
     };
 

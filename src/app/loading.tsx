@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, Shadows } from '@/constants/theme';
 import { requestSolution, ResponseLevel, OutputFormat } from '@/services/solution-service';
 import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
+import { saveConversation } from '@/services/history-service';
 
 const STATUS_STEPS = [
   'Initializing AI solver...',
@@ -100,6 +101,13 @@ export default function LoadingScreen() {
       // Cache the result in memory store for the result screen
       setLatestSolution(apiResult);
       setLatestImageUri(params.attachedImage || null);
+
+      // Automatically save question and solution to Firestore conversation history
+      try {
+        await saveConversation(apiResult);
+      } catch (saveErr: any) {
+        console.warn('[LoadingScreen] Auto-save conversation notice:', saveErr?.message || saveErr);
+      }
 
       stopAnimation();
       setIsLoading(false);

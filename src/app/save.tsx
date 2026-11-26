@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,76 +8,27 @@ import {
   Image,
   Modal,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
-
-interface SavedGuide {
-  id: string;
-  title: string;
-  category: string;
-  format: string;
-  difficulty: string;
-  timeEstimate: string;
-  progressPercent: number;
-  illustration: any;
-  promptText: string;
-}
-
-const INITIAL_SAVED_GUIDES: SavedGuide[] = [
-  {
-    id: '1',
-    title: 'Diagnose Laptop Wi-Fi Issues',
-    category: 'Tech',
-    format: 'Steps',
-    difficulty: 'Expert',
-    timeEstimate: '20-30 min',
-    progressPercent: 50,
-    illustration: require('@/assets/illustrations/tech.png'),
-    promptText: 'My laptop Wi-Fi keeps disconnecting every 10 minutes. How do I fix it?',
-  },
-  {
-    id: '2',
-    title: 'Fix a Wobbly Ceiling Fan',
-    category: 'Household',
-    format: 'Checklist',
-    difficulty: 'Detailed',
-    timeEstimate: '10-20 min',
-    progressPercent: 70,
-    illustration: require('@/assets/illustrations/household.png'),
-    promptText: 'My ceiling fan wobbles on medium and high speeds. How to balance blades?',
-  },
-  {
-    id: '3',
-    title: 'Time management and household coordination',
-    category: 'Productivity',
-    format: 'Checklist',
-    difficulty: 'Advanced',
-    timeEstimate: '20-40 min',
-    progressPercent: 15,
-    illustration: require('@/assets/illustrations/cooking.png'),
-    promptText: 'Create an efficient evening routine checklist for family chores and dinner prep.',
-  },
-  {
-    id: '4',
-    title: '50/30/20 Monthly Household Budgeting',
-    category: 'Finance',
-    format: 'Steps',
-    difficulty: 'Simple',
-    timeEstimate: '15-25 min',
-    progressPercent: 100,
-    illustration: require('@/assets/illustrations/finance.png'),
-    promptText: 'Plan a practical 50/30/20 monthly budget for household expenses.',
-  },
-];
+import {
+  SavedSolutionItem,
+  getSavedSolutions,
+  removeSavedSolution,
+  getCategoryIllustration,
+} from '@/services/saved-solutions-service';
+import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
+import { SolutionResponse } from '@/services/solution-service';
 
 export default function SaveScreen() {
   const router = useRouter();
-  const [savedGuides, setSavedGuides] = useState(INITIAL_SAVED_GUIDES);
-  const [itemToDelete, setItemToDelete] = useState<SavedGuide | null>(null);
+  const [savedGuides, setSavedGuides] = useState<SavedSolutionItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [itemToDelete, setItemToDelete] = useState<SavedSolutionItem | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -85,21 +36,56 @@ export default function SaveScreen() {
     setTimeout(() => setToastMessage(null), 2500);
   };
 
-  const handleOpenGuide = (guide: SavedGuide) => {
+  const loadSavedGuides = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      const items = await getSavedSolutions();
+      setSavedGuides(items);
+    } catch (err: any) {
+      console.warn('[SaveScreen] Failed to load saved guides:', err?.message || err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadSavedGuides();
+    }, [loadSavedGuides])
+  );
+
+  const handleOpenGuide = (guide: SavedSolutionItem) => {
+    if (guide.solution) {
+      const restoredSolution: SolutionResponse = {
+        ...guide.solution,
+        steps: guide.steps || guide.solution.steps,
+      };
+      setLatestSolution(restoredSolution);
+      setLatestImageUri(null);
+    }
     router.push({
       pathname: '/result',
       params: {
-        prompt: guide.title,
+        prompt: guide.originalQuestion || guide.title,
         category: guide.category,
+        solutionId: guide.id,
       },
     });
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (itemToDelete) {
-      setSavedGuides((prev) => prev.filter((g) => g.id !== itemToDelete.id));
+      const targetId = itemToDelete.id;
       setItemToDelete(null);
+      // Optimistic UI update
+      setSavedGuides((prev) => prev.filter((g) => g.id !== targetId));
       showToast('Delete Successfully');
+      try {
+        await removeSavedSolution(targetId);
+      } catch (err) {
+        console.warn('[SaveScreen] Remove error:', err);
+        loadSavedGuides();
+      }
     }
   };
 
@@ -118,7 +104,12 @@ export default function SaveScreen() {
           Track your ongoing fixes, checklists, and saved AI guides.
         </Text>
 
-        {savedGuides.length === 0 ? (
+        {isLoading && savedGuides.length === 0 ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={FigmaColors.primary} />
+            <Text style={styles.loadingText}>Loading saved guides...</Text>
+          </View>
+        ) : savedGuides.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconCircle}>
               <Ionicons name="bookmark-outline" size={36} color={FigmaColors.primary} />
@@ -149,7 +140,11 @@ export default function SaveScreen() {
                 >
                   {/* Thumbnail */}
                   <View style={styles.thumbnailWrapper}>
-                    <Image source={guide.illustration} style={styles.thumbnail} resizeMode="contain" />
+                    <Image
+                      source={getCategoryIllustration(guide.category)}
+                      style={styles.thumbnail}
+                      resizeMode="contain"
+                    />
                   </View>
 
                   {/* Info */}
@@ -161,10 +156,10 @@ export default function SaveScreen() {
                     {/* Badges */}
                     <View style={styles.badgesRow}>
                       <View style={styles.tagBadge}>
-                        <Text style={styles.tagText}>{guide.format}</Text>
+                        <Text style={styles.tagText}>{guide.outputFormat}</Text>
                       </View>
                       <View style={[styles.tagBadge, styles.difficultyBadge]}>
-                        <Text style={styles.difficultyText}>{guide.difficulty}</Text>
+                        <Text style={styles.difficultyText}>{guide.responseLevel}</Text>
                       </View>
                       <Text style={styles.timeText}>{guide.timeEstimate}</Text>
                     </View>
@@ -395,6 +390,17 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: FigmaColors.textMuted,
     textAlign: 'right',
+  },
+  loadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 80,
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: FigmaColors.textSecondary,
+    fontWeight: '600',
   },
   emptyContainer: {
     alignItems: 'center',

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,89 +9,128 @@ import {
   LayoutAnimation,
   UIManager,
   Image,
+  Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
-import { getLatestSolution, getLatestImageUri } from '@/services/solution-store';
-import { SolutionResponse } from '@/services/solution-service';
+import { getLatestSolution, getLatestImageUri, updateActiveSolutionSteps } from '@/services/solution-store';
+import { StepItem } from '@/services/solution-service';
+import {
+  isSolutionSaved,
+  saveSolution,
+  removeSavedSolution,
+  updateSavedSolutionSteps,
+} from '@/services/saved-solutions-service';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-interface StepItem {
+interface VideoSearchItem {
   id: string;
+  query: string;
   title: string;
-  detail?: string;
-  completed: boolean;
-  expanded: boolean;
-}
-
-interface VideoGuide {
-  id: string;
-  title: string;
-  duration: string;
+  badgeText: string;
   iconBg: string;
 }
 
-const INITIAL_STEPS: StepItem[] = [
+function cleanProblemForSearch(rawPrompt: string): string {
+  let cleaned = rawPrompt.trim();
+  cleaned = cleaned.replace(
+    /^(how to|how do i|how can i|what is the best way to|ways to|guide to|please help me with|help me with|help me|how can we|can you tell me how to)\s+/i,
+    ''
+  );
+  cleaned = cleaned.replace(/[?.!]+$/, '').trim();
+  if (cleaned.length > 0) {
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return cleaned;
+}
+
+function formatSearchTitle(cleanTopic: string): string {
+  const lower = cleanTopic.toLowerCase();
+  if (
+    lower.startsWith('fix') ||
+    lower.startsWith('clean') ||
+    lower.startsWith('remove') ||
+    lower.startsWith('repair') ||
+    lower.startsWith('install') ||
+    lower.startsWith('replace')
+  ) {
+    return `How to ${cleanTopic}`;
+  }
+  return `${cleanTopic} Guide`;
+}
+
+function generateVideoSearches(
+  problemPrompt: string,
+  tools: { name: string }[],
+  likelyCause?: { title: string; explanation?: string }
+): VideoSearchItem[] {
+  const cleanTopic = cleanProblemForSearch(problemPrompt);
+  if (!cleanTopic) return [];
+
+  const items: VideoSearchItem[] = [];
+
+  // Card 1: Primary topic tutorial / demonstration
+  items.push({
+    id: 'vid-search-1',
+    title: formatSearchTitle(cleanTopic),
+    query: `how to ${cleanTopic} tutorial`,
+    badgeText: 'Search',
+    iconBg: '#1E293B',
+  });
+
+  // Card 2: Method with prominent tool/material or likely cause
+  const firstTool = tools.length > 0 ? tools[0]?.name?.trim() : null;
+  if (firstTool) {
+    const simpleTool = firstTool.replace(/\(.*?\)/g, '').trim();
+    items.push({
+      id: 'vid-search-2',
+      title: `Using ${simpleTool} Method`,
+      query: `${cleanTopic} with ${simpleTool}`,
+      badgeText: 'Search',
+      iconBg: '#0F766E',
+    });
+  } else if (likelyCause?.title) {
+    items.push({
+      id: 'vid-search-2',
+      title: `${likelyCause.title} Fix`,
+      query: `${likelyCause.title} repair guide`,
+      badgeText: 'Search',
+      iconBg: '#0F766E',
+    });
+  } else {
+    items.push({
+      id: 'vid-search-2',
+      title: `Step-by-Step ${cleanTopic}`,
+      query: `how to ${cleanTopic} step by step`,
+      badgeText: 'Search',
+      iconBg: '#0F766E',
+    });
+  }
+
+  // Card 3: Tips, demonstration & walkthrough
+  items.push({
+    id: 'vid-search-3',
+    title: 'Tips & Demonstration Walkthrough',
+    query: `${cleanTopic} tips demonstration`,
+    badgeText: 'Search',
+    iconBg: '#B45309',
+  });
+
+  return items;
+}
+
+const INITIAL_FALLBACK_STEPS: StepItem[] = [
   {
     id: 's1',
-    title: 'Empty and clean the dishwasher filter',
-    detail: 'Locate the cylindrical filter beneath the lower spray arm. Turn it counter-clockwise, pull upward, and rinse thoroughly under hot tap water using a soft toothbrush to remove trapped food debris.',
+    title: 'Review the problem details',
+    detail: 'Carefully assess the situation before taking any action.',
     completed: false,
-    expanded: false,
-  },
-  {
-    id: 's2',
-    title: 'Place a bowl of white vinegar on the top rack',
-    detail: 'Add 1–2 cups (240–480 ml) white distilled vinegar to a dishwasher-safe glass bowl. Place it centered on the top rack; leave the dishwasher empty and don\'t add detergent. Run a hot/heavy cycle with heated dry off, then wipe the interior—never mix vinegar with bleach.',
-    completed: true,
     expanded: true,
-  },
-  {
-    id: 's3',
-    title: 'Run a hot water cycle (no Detergent)',
-    detail: 'Start a standard high-heat wash cycle with the vinegar bowl in place. The acetic acid will break down calcium carbonate and lime buildup throughout the spray jets.',
-    completed: false,
-    expanded: false,
-  },
-  {
-    id: 's4',
-    title: 'Remove Bowl and sprinkle baking soda on bottom',
-    detail: 'After the cycle completes, carefully remove the vinegar bowl. Sprinkle 1 cup of food-grade baking soda evenly across the stainless steel bottom basin.',
-    completed: false,
-    expanded: false,
-  },
-  {
-    id: 's5',
-    title: 'Run another hot cycle',
-    detail: 'Run a short, hot wash cycle. The baking soda naturally deodorizes the appliance, brightens the interior walls, and dissolves any remaining cloudy streaks.',
-    completed: false,
-    expanded: false,
-  },
-];
-
-const RELATED_VIDEOS: VideoGuide[] = [
-  {
-    id: 'v1',
-    title: 'How Rinse Aid Works (Whirlpool)',
-    duration: '3:45',
-    iconBg: '#1E293B',
-  },
-  {
-    id: 'v2',
-    title: 'How to Stop Cloudy Glasses',
-    duration: '4:12',
-    iconBg: '#0F766E',
-  },
-  {
-    id: 'v3',
-    title: 'Easiest Way to Clean a Dishwasher',
-    duration: '5:20',
-    iconBg: '#B45309',
   },
 ];
 
@@ -102,13 +141,32 @@ export default function ResultScreen() {
   const attachedImageUri = getLatestImageUri();
 
   const initialStepsData = useMemo(() => {
-    if (activeSolution?.steps && activeSolution.steps.length > 0) {
-      return activeSolution.steps;
+    if (activeSolution) {
+      return activeSolution.steps || [];
     }
-    return INITIAL_STEPS;
+    return INITIAL_FALLBACK_STEPS;
   }, [activeSolution]);
 
-  const [steps, setSteps] = useState(initialStepsData);
+  const [steps, setSteps] = useState<StepItem[]>(initialStepsData);
+
+  useEffect(() => {
+    if (activeSolution?.steps) {
+      setSteps(activeSolution.steps);
+    } else if (!activeSolution) {
+      setSteps(INITIAL_FALLBACK_STEPS);
+    } else {
+      setSteps([]);
+    }
+  }, [activeSolution]);
+
+  const targetSolutionId = activeSolution?.requestId || params.solutionId;
+
+  useEffect(() => {
+    if (!targetSolutionId) return;
+    isSolutionSaved(targetSolutionId)
+      .then((saved) => setIsSaved(saved))
+      .catch((err) => console.warn('[ResultScreen] Check saved error:', err));
+  }, [targetSolutionId]);
   const [isWhyExpanded, setIsWhyExpanded] = useState(false);
   const [openTroubles, setOpenTroubles] = useState<Record<number, boolean>>({});
   const [isSaved, setIsSaved] = useState(false);
@@ -117,43 +175,36 @@ export default function ResultScreen() {
   const problemPrompt =
     activeSolution?.originalQuestion ||
     params.prompt ||
-    "My Dishwasher leaves white spots on all my dishes and glasses. The spots are hard to remove and make everything look cloudy. I've tried...";
+    'Here is the response to your problem.';
 
   const activeTone = activeSolution?.responseLevel || 'Simple';
   const activeFormat = activeSolution?.outputFormat || 'Steps';
-  const isDemoResponse = activeSolution?.isDemo ?? true;
+  const responseType = activeSolution?.responseType || 'how_to';
+  const isDemoResponse = activeSolution?.isDemo ?? false;
 
-  const likelyCauseTitle =
-    activeSolution?.likelyCause?.title || 'Likely Hard-water mineral deposits';
-  const likelyCauseExplanation =
-    activeSolution?.likelyCause?.explanation ||
-    'Hard water contains dissolved calcium and magnesium. During the heated dry phase of your dishwasher, water evaporates rapidly, leaving insoluble mineral crystals bonded to glass surfaces.';
+  const isExplanationOrConceptual =
+    responseType === 'explanation' || responseType === 'comparison';
 
-  const toolsData = activeSolution?.toolsAndMaterials || [
-    { name: 'Rinse Aid' },
-    { name: 'White Distilled Vinegar (1–2 cups)' },
-    { name: 'Baking Soda (1/2 cup)' },
-    { name: 'Microfiber Cloth' },
-  ];
+  const headerTitle = isExplanationOrConceptual ? 'Your Answer' : "Here's Your Plan";
+  const headerSubtitle = attachedImageUri
+    ? 'Based on your prompt & photo.'
+    : 'Based on your prompt.';
 
-  const safetyWarningsData = activeSolution?.safetyWarnings || [
-    'Never mix vinegar with bleach-based cleaners',
-    'Ensure dishwasher is cool before cleaning filter',
-    'Use only white vinegar, not other types',
-  ];
+  const questionCardTitle = isExplanationOrConceptual ? 'Your Question' : 'Your Problem';
 
-  const troubleshootingData = activeSolution?.troubleshooting || [
-    {
-      question: 'Still seeing spots after cleaning?',
-      answer:
-        'Check your rinse aid dosage setting dial inside the dispenser door. Turn the dial from default 2 to 3 or 4 to increase rinse aid flow during hard water cycles.',
-    },
-    {
-      question: 'Spots are worse than before?',
-      answer:
-        "If spots don't wipe away with pure vinegar on a cloth, the glass may have permanent chemical etching from excess soft water or high heat. In that case, reduce wash temperatures.",
-    },
-  ];
+  // Adaptive data fields
+  const directAnswer =
+    activeSolution?.directAnswer || activeSolution?.solutionSummary;
+  const keyPointsData = activeSolution?.keyPoints || [];
+  const likelyCause = activeSolution?.likelyCause;
+  const hasLikelyCause = Boolean(likelyCause?.title && likelyCause?.explanation);
+  const toolsData = activeSolution?.toolsAndMaterials || [];
+  const hasTools = toolsData.length > 0;
+  const hasSteps = steps && steps.length > 0;
+  const safetyWarningsData = activeSolution?.safetyWarnings || [];
+  const hasSafetyWarnings = safetyWarningsData.length > 0;
+  const troubleshootingData = activeSolution?.troubleshooting || [];
+  const hasTroubleshooting = troubleshootingData.length > 0;
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -166,9 +217,15 @@ export default function ResultScreen() {
   };
 
   const toggleStepCheckbox = (id: string) => {
-    setSteps((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, completed: !s.completed } : s))
-    );
+    const updated = steps.map((s) => (s.id === id ? { ...s, completed: !s.completed } : s));
+    setSteps(updated);
+    updateActiveSolutionSteps(updated);
+
+    if (isSaved && activeSolution?.requestId) {
+      updateSavedSolutionSteps(activeSolution.requestId, updated).catch((err) => {
+        console.warn('[ResultScreen] Persist step progress error:', err);
+      });
+    }
   };
 
   const toggleStepExpand = (id: string) => {
@@ -178,9 +235,34 @@ export default function ResultScreen() {
     );
   };
 
-  const handleSaveToggle = () => {
-    setIsSaved(!isSaved);
-    showToast(!isSaved ? 'Save Successfully' : 'Removed from Saved');
+  const handleSaveToggle = async () => {
+    const solutionToSave = activeSolution || getLatestSolution();
+    if (!solutionToSave) {
+      showToast('No solution available to save');
+      return;
+    }
+
+    if (!isSaved) {
+      setIsSaved(true);
+      showToast('Save Successfully');
+      try {
+        await saveSolution(solutionToSave, steps);
+      } catch (err: any) {
+        console.warn('[ResultScreen] Save error:', err?.message || err);
+        setIsSaved(false);
+        showToast(err?.message || 'Unable to save solution. Please try again.');
+      }
+    } else {
+      setIsSaved(false);
+      showToast('Removed from Saved');
+      try {
+        await removeSavedSolution(solutionToSave.requestId);
+      } catch (err: any) {
+        console.warn('[ResultScreen] Remove error:', err?.message || err);
+        setIsSaved(true);
+        showToast('Unable to remove solution.');
+      }
+    }
   };
 
   const handleExportPdf = () => {
@@ -188,7 +270,53 @@ export default function ResultScreen() {
   };
 
   const handleShare = () => {
-    showToast('Plan link copied to clipboard');
+    showToast('Link copied to clipboard');
+  };
+
+  const userExplicitlyWantsVideos = useMemo(() => {
+    return /\b(video|videos|watch|tutorial|tutorials|youtube|demonstration|visual guide)\b/i.test(
+      problemPrompt
+    );
+  }, [problemPrompt]);
+
+  const showRelatedVideos = useMemo(() => {
+    // If user explicitly asks for video or tutorial, always show
+    if (userExplicitlyWantsVideos) {
+      return true;
+    }
+    // Conceptual / explanatory definitions omit video suggestions unless explicitly requested
+    if (isExplanationOrConceptual) {
+      return false;
+    }
+    // Practical tasks, how-tos, or troubleshooting where steps or tools exist
+    const isPracticalTask =
+      responseType === 'how_to' ||
+      responseType === 'troubleshooting' ||
+      hasSteps ||
+      hasTools;
+
+    return isPracticalTask;
+  }, [
+    userExplicitlyWantsVideos,
+    isExplanationOrConceptual,
+    responseType,
+    hasSteps,
+    hasTools,
+  ]);
+
+  const videoSearches = useMemo(() => {
+    if (!showRelatedVideos) return [];
+    return generateVideoSearches(problemPrompt, toolsData, likelyCause);
+  }, [showRelatedVideos, problemPrompt, toolsData, likelyCause]);
+
+  const handleOpenYouTubeSearch = async (query: string) => {
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    try {
+      await Linking.openURL(searchUrl);
+    } catch (err) {
+      console.warn('[ResultScreen] Linking.openURL error:', err);
+      showToast('Unable to open YouTube search');
+    }
   };
 
   return (
@@ -211,8 +339,8 @@ export default function ResultScreen() {
         </Pressable>
 
         <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>Here's Your Plan</Text>
-          <Text style={styles.headerSubtitle}>Based on your prompt & photo.</Text>
+          <Text style={styles.headerTitle}>{headerTitle}</Text>
+          <Text style={styles.headerSubtitle}>{headerSubtitle}</Text>
         </View>
 
         {/* Action Suite (Checkmark/Save, PDF, Share) */}
@@ -259,10 +387,10 @@ export default function ResultScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Card 1: Your Problem */}
+        {/* Card 1: Your Problem / Question */}
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardSectionTitle}>Your Problem</Text>
+            <Text style={styles.cardSectionTitle}>{questionCardTitle}</Text>
             {isDemoResponse && (
               <View style={styles.demoTag}>
                 <Ionicons name="flask-outline" size={12} color="#0D9488" style={{ marginRight: 4 }} />
@@ -298,185 +426,243 @@ export default function ResultScreen() {
           </View>
         </View>
 
-        {/* Card 2: Most Likely Cause */}
-        <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>Most likely cause</Text>
-          <View style={styles.causeHeadlineRow}>
-            <Ionicons name="water" size={22} color="#38BDF8" style={{ marginRight: 8 }} />
-            <Text style={styles.causeHighlightText}>{likelyCauseTitle}</Text>
+        {/* Card 2: Prominent Direct Answer (Always rendered first) */}
+        {directAnswer && (
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>
+              {isExplanationOrConceptual ? 'Overview & Definition' : 'Direct Answer'}
+            </Text>
+            <Text style={styles.directAnswerText}>{directAnswer}</Text>
           </View>
+        )}
 
-          <Pressable
-            onPress={() => {
-              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-              setIsWhyExpanded(!isWhyExpanded);
-            }}
-            style={styles.expandLinkRow}
-          >
-            <Text style={styles.expandLinkText}>Why this happens</Text>
-            <Ionicons
-              name={isWhyExpanded ? 'chevron-up' : 'chevron-down'}
-              size={16}
-              color={FigmaColors.primary}
-            />
-          </Pressable>
-
-          {isWhyExpanded && (
-            <View style={styles.whyExpandedBox}>
-              <Text style={styles.whyExpandedText}>{likelyCauseExplanation}</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Card 3: Tools & Materials */}
-        <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>Tools & Materials</Text>
-
-          <View style={styles.toolsList}>
-            {toolsData.map((tool, idx) => (
-              <View key={`${tool.name}-${idx}`} style={styles.toolRow}>
-                <Ionicons
-                  name={
-                    idx === 0
-                      ? 'flask-outline'
-                      : idx === 1
-                      ? 'water-outline'
-                      : idx === 2
-                      ? 'cube-outline'
-                      : 'sparkles-outline'
-                  }
-                  size={20}
-                  color={FigmaColors.primary}
-                />
-                <Text style={styles.toolName}>{tool.name}</Text>
-              </View>
-            ))}
-          </View>
-        </View>
-
-        {/* Card 4: Step-by-Step Guided Plan */}
-        <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>Step-by-Step Guided Plan</Text>
-
-          <View style={styles.stepsContainer}>
-            {steps.map((step, idx) => (
-              <View key={step.id} style={styles.stepBlock}>
-                {idx > 0 && <View style={styles.stepSeparator} />}
-
-                <View style={styles.stepHeaderRow}>
-                  {/* Interactive Checkbox */}
-                  <Pressable
-                    onPress={() => toggleStepCheckbox(step.id)}
-                    style={[styles.checkbox, step.completed && styles.checkboxChecked]}
-                    hitSlop={8}
-                  >
-                    {step.completed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
-                  </Pressable>
-
-                  {/* Step Title & Trigger */}
-                  <View style={styles.stepTitleContainer}>
-                    <Text
-                      style={[styles.stepItemTitle, step.completed && styles.stepItemTitleDone]}
-                    >
-                      {step.title}
-                    </Text>
-
-                    {step.detail && (
-                      <Pressable
-                        onPress={() => toggleStepExpand(step.id)}
-                        style={styles.showMoreToggle}
-                      >
-                        <Text style={styles.showMoreText}>
-                          {step.expanded ? 'Show less' : 'Show more'}
-                        </Text>
-                        <Ionicons
-                          name={step.expanded ? 'chevron-up' : 'chevron-down'}
-                          size={14}
-                          color={FigmaColors.primary}
-                        />
-                      </Pressable>
-                    )}
-
-                    {step.detail && step.expanded && (
-                      <View style={styles.stepDetailCard}>
-                        <Text style={styles.stepDetailText}>{step.detail}</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-              </View>
-            ))}
-          </View>
-        </View>
-
-        {/* Card 5: Safety & Cautions (Amber Warning Card) */}
-        <View style={styles.cautionCard}>
-          <View style={styles.cautionHeaderRow}>
-            <Ionicons name="warning" size={22} color={FigmaColors.cautionAmber} />
-            <Text style={styles.cautionTitle}>Safety & Cautions</Text>
-          </View>
-
-          <View style={styles.cautionBulletsList}>
-            {safetyWarningsData.map((warning, idx) => (
-              <Text key={`caution-${idx}`} style={styles.cautionBulletText}>
-                • {warning}
-              </Text>
-            ))}
-          </View>
-        </View>
-
-        {/* Card 6: If it didn't work (Troubleshooting Accordion) */}
-        <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>If it didn't work</Text>
-
-          {troubleshootingData.map((item, idx) => {
-            const isOpen = !!openTroubles[idx];
-            return (
-              <View key={`trouble-${idx}`}>
-                {idx > 0 && <View style={styles.troubleDivider} />}
-                <Pressable
-                  onPress={() => toggleTrouble(idx)}
-                  style={styles.troubleHeader}
-                >
-                  <Text style={styles.troubleHeaderText}>{item.question}</Text>
+        {/* Card 3: Key Highlights / Takeaways (For conceptual or explanatory responses) */}
+        {keyPointsData.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>Key Takeaways</Text>
+            <View style={styles.keyPointsList}>
+              {keyPointsData.map((point, idx) => (
+                <View key={`kp-${idx}`} style={styles.keyPointRow}>
                   <Ionicons
-                    name={isOpen ? 'chevron-up' : 'chevron-down'}
+                    name="checkmark-circle-outline"
                     size={18}
-                    color={FigmaColors.textSecondary}
+                    color={FigmaColors.primary}
+                    style={{ marginTop: 2 }}
                   />
-                </Pressable>
-                {isOpen && (
-                  <View style={styles.troubleContent}>
-                    <Text style={styles.troubleBodyText}>{item.answer}</Text>
-                  </View>
-                )}
-              </View>
-            );
-          })}
-        </View>
-
-        {/* Card 7: Related Guides (YouTube Links) */}
-        <View style={styles.card}>
-          <Text style={styles.cardSectionTitle}>Related Guides (YouTube Links)</Text>
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.videoScroll}>
-            {RELATED_VIDEOS.map((vid) => (
-              <Pressable
-                key={vid.id}
-                onPress={() => showToast(`Playing guide: ${vid.title}`)}
-                style={({ pressed }) => [styles.videoCard, pressed && styles.pressed]}
-              >
-                <View style={[styles.videoThumbnailPlaceholder, { backgroundColor: vid.iconBg }]}>
-                  <Ionicons name="play-circle" size={36} color="#FFFFFF" />
-                  <Text style={styles.videoDuration}>{vid.duration}</Text>
+                  <Text style={styles.keyPointText}>{point}</Text>
                 </View>
-                <Text style={styles.videoCardTitle} numberOfLines={2}>
-                  {vid.title}
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Card 4: Most likely cause (Conditional: troubleshooting / how-to) */}
+        {hasLikelyCause && likelyCause && (
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>Most likely cause</Text>
+            <View style={styles.causeHeadlineRow}>
+              <Ionicons name="water" size={22} color="#38BDF8" style={{ marginRight: 8 }} />
+              <Text style={styles.causeHighlightText}>{likelyCause.title}</Text>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setIsWhyExpanded(!isWhyExpanded);
+              }}
+              style={styles.expandLinkRow}
+            >
+              <Text style={styles.expandLinkText}>Why this happens</Text>
+              <Ionicons
+                name={isWhyExpanded ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color={FigmaColors.primary}
+              />
+            </Pressable>
+
+            {isWhyExpanded && (
+              <View style={styles.whyExpandedBox}>
+                <Text style={styles.whyExpandedText}>{likelyCause.explanation}</Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Card 5: Tools & Materials (Conditional: only when items are needed) */}
+        {hasTools && (
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>Tools & Materials</Text>
+
+            <View style={styles.toolsList}>
+              {toolsData.map((tool, idx) => (
+                <View key={`${tool.name}-${idx}`} style={styles.toolRow}>
+                  <Ionicons
+                    name={
+                      idx === 0
+                        ? 'flask-outline'
+                        : idx === 1
+                        ? 'water-outline'
+                        : idx === 2
+                        ? 'cube-outline'
+                        : 'sparkles-outline'
+                    }
+                    size={20}
+                    color={FigmaColors.primary}
+                  />
+                  <Text style={styles.toolName}>{tool.name}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Card 6: Step-by-Step Guided Plan (Conditional: only when steps exist) */}
+        {hasSteps && (
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>
+              {activeFormat === 'Checklist' ? 'Action Checklist' : 'Step-by-Step Guided Plan'}
+            </Text>
+
+            <View style={styles.stepsContainer}>
+              {steps.map((step, idx) => (
+                <View key={step.id} style={styles.stepBlock}>
+                  {idx > 0 && <View style={styles.stepSeparator} />}
+
+                  <View style={styles.stepHeaderRow}>
+                    {/* Interactive Checkbox */}
+                    <Pressable
+                      onPress={() => toggleStepCheckbox(step.id)}
+                      style={[styles.checkbox, step.completed && styles.checkboxChecked]}
+                      hitSlop={8}
+                    >
+                      {step.completed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                    </Pressable>
+
+                    {/* Step Title & Trigger */}
+                    <View style={styles.stepTitleContainer}>
+                      <Text
+                        style={[styles.stepItemTitle, step.completed && styles.stepItemTitleDone]}
+                      >
+                        {step.title}
+                      </Text>
+
+                      {step.detail && (
+                        <Pressable
+                          onPress={() => toggleStepExpand(step.id)}
+                          style={styles.showMoreToggle}
+                        >
+                          <Text style={styles.showMoreText}>
+                            {step.expanded ? 'Show less' : 'Show more'}
+                          </Text>
+                          <Ionicons
+                            name={step.expanded ? 'chevron-up' : 'chevron-down'}
+                            size={14}
+                            color={FigmaColors.primary}
+                          />
+                        </Pressable>
+                      )}
+
+                      {step.detail && step.expanded && (
+                        <View style={styles.stepDetailCard}>
+                          <Text style={styles.stepDetailText}>{step.detail}</Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Card 7: Safety & Cautions (Conditional: only when real hazards exist) */}
+        {hasSafetyWarnings && (
+          <View style={styles.cautionCard}>
+            <View style={styles.cautionHeaderRow}>
+              <Ionicons name="warning" size={22} color={FigmaColors.cautionAmber} />
+              <Text style={styles.cautionTitle}>Safety & Cautions</Text>
+            </View>
+
+            <View style={styles.cautionBulletsList}>
+              {safetyWarningsData.map((warning, idx) => (
+                <Text key={`caution-${idx}`} style={styles.cautionBulletText}>
+                  • {warning}
                 </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-        </View>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {/* Card 8: If it didn't work (Conditional: troubleshooting items) */}
+        {hasTroubleshooting && (
+          <View style={styles.card}>
+            <Text style={styles.cardSectionTitle}>If it didn't work</Text>
+
+            {troubleshootingData.map((item, idx) => {
+              const isOpen = !!openTroubles[idx];
+              return (
+                <View key={`trouble-${idx}`}>
+                  {idx > 0 && <View style={styles.troubleDivider} />}
+                  <Pressable
+                    onPress={() => toggleTrouble(idx)}
+                    style={styles.troubleHeader}
+                  >
+                    <Text style={styles.troubleHeaderText}>{item.question}</Text>
+                    <Ionicons
+                      name={isOpen ? 'chevron-up' : 'chevron-down'}
+                      size={18}
+                      color={FigmaColors.textSecondary}
+                    />
+                  </Pressable>
+                  {isOpen && (
+                    <View style={styles.troubleContent}>
+                      <Text style={styles.troubleBodyText}>{item.answer}</Text>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Card 9: Watch Related Videos (Conditional for practical how-tos / tasks) */}
+        {showRelatedVideos && videoSearches.length > 0 && (
+          <View style={styles.card}>
+            <View style={styles.videoHeaderRow}>
+              <Text style={styles.cardSectionTitle}>Watch Related Videos</Text>
+              <View style={styles.youtubeTag}>
+                <Ionicons name="logo-youtube" size={13} color="#DC2626" />
+                <Text style={styles.youtubeTagText}>YouTube</Text>
+              </View>
+            </View>
+            <Text style={styles.videoSectionSubtitle}>
+              Tap any topic to search video walkthroughs and demonstrations:
+            </Text>
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.videoScroll}>
+              {videoSearches.map((item) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => handleOpenYouTubeSearch(item.query)}
+                  style={({ pressed }) => [styles.videoCard, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Search YouTube for ${item.title}`}
+                >
+                  <View style={[styles.videoThumbnailPlaceholder, { backgroundColor: item.iconBg }]}>
+                    <Ionicons name="play-circle" size={36} color="#FFFFFF" />
+                    <Text style={styles.videoDuration}>{item.badgeText}</Text>
+                  </View>
+                  <Text style={styles.videoCardTitle} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                  <Text style={styles.videoCardSubtext} numberOfLines={1}>
+                    Search YouTube ↗
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
 
         {/* Bottom CTA to Save */}
         <Pressable
@@ -637,6 +823,26 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: FigmaColors.textSecondary,
     lineHeight: 22,
+  },
+  directAnswerText: {
+    fontSize: 15,
+    color: FigmaColors.text,
+    lineHeight: 23,
+    fontWeight: '500',
+  },
+  keyPointsList: {
+    gap: 10,
+  },
+  keyPointRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  keyPointText: {
+    fontSize: 14,
+    color: FigmaColors.text,
+    lineHeight: 20,
+    flex: 1,
   },
   attachedImageContainer: {
     flexDirection: 'row',
@@ -868,6 +1074,34 @@ const styles = StyleSheet.create({
     backgroundColor: '#F0F4F4',
     marginVertical: 4,
   },
+  videoHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  youtubeTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    gap: 4,
+  },
+  youtubeTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  videoSectionSubtitle: {
+    fontSize: 12,
+    color: FigmaColors.textSecondary,
+    marginBottom: 10,
+    lineHeight: 17,
+  },
   videoScroll: {
     marginTop: 4,
     marginHorizontal: -4,
@@ -875,7 +1109,7 @@ const styles = StyleSheet.create({
   videoCard: {
     width: 170,
     marginRight: 14,
-    gap: 8,
+    gap: 6,
   },
   videoThumbnailPlaceholder: {
     width: 170,
@@ -889,7 +1123,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 8,
     right: 8,
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    backgroundColor: 'rgba(0,0,0,0.75)',
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '700',
@@ -902,6 +1136,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: FigmaColors.text,
     lineHeight: 17,
+  },
+  videoCardSubtext: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: FigmaColors.primary,
   },
   bottomActionSaveButton: {
     flexDirection: 'row',

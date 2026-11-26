@@ -17,8 +17,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import {
+  useAudioRecorder,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
+import { transcribeAudioFile, WebSpeechRecognizer } from '@/services/voice-service';
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
@@ -34,11 +41,17 @@ export default function AskAIScreen() {
   const [selectedOutput, setSelectedOutput] = useState<OutputOption>('Steps');
   const [isOptionsExpanded, setIsOptionsExpanded] = useState(true);
 
+  // Audio recorder for native Android / mobile
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const webSpeechRecognizer = useRef<WebSpeechRecognizer | null>(null);
+
   // Modals & Feedback
   const [isPhotoModalVisible, setIsPhotoModalVisible] = useState(false);
   const [isVoiceModalVisible, setIsVoiceModalVisible] = useState(false);
   const [isOfflineModalVisible, setIsOfflineModalVisible] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Soundwave animation mock for voice modal
@@ -51,6 +64,16 @@ export default function AskAIScreen() {
       setPrompt(`Help me solve an issue regarding: ${params.initialCategory}. `);
     }
   }, [params.initialPrompt, params.initialCategory]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      webSpeechRecognizer.current = new WebSpeechRecognizer(
+        (text) => setLiveTranscript(text),
+        (err) => console.warn('[AskAI] Web speech error:', err),
+        () => setIsListening(false)
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (isListening) {
@@ -139,18 +162,157 @@ export default function AskAIScreen() {
     showToast('Photo removed');
   };
 
-  const handleOpenVoice = () => {
-    setIsVoiceModalVisible(true);
-    setIsListening(true);
+  const handleOpenVoice = async () => {
+    if (Platform.OS === 'web') {
+      if (webSpeechRecognizer.current && webSpeechRecognizer.current.isSupported()) {
+        setLiveTranscript('');
+        const started = webSpeechRecognizer.current.start();
+        if (started) {
+          setIsVoiceModalVisible(true);
+          setIsListening(true);
+        } else {
+          showToast('Could not start web speech recognition');
+        }
+      } else {
+        showToast('Speech recognition not supported in this browser. Please type.');
+      }
+      return;
+    }
+
+    // Android Expo Go / Native
+    try {
+      const permission = await requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Microphone Permission Required',
+          'Microphone access is required to speak your problem. Please grant microphone permission in your device settings.',
+          [{ text: 'OK' }]
+        );
+        return;
+      }
+
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+
+      setIsVoiceModalVisible(true);
+      setIsListening(true);
+      setIsTranscribing(false);
+      setLiveTranscript('');
+
+      try {
+        await audioRecorder.prepareToRecordAsync();
+      } catch (prepErr) {
+        console.log('[AskAI] prepareToRecordAsync notice:', prepErr);
+      }
+      audioRecorder.record();
+    } catch (err: any) {
+      console.error('[AskAI] Error starting audio recording:', err);
+      showToast('Could not start microphone recording');
+    }
   };
 
-  const handleDoneVoice = () => {
+  const handleToggleListen = async () => {
+    if (Platform.OS === 'web') {
+      if (isListening) {
+        webSpeechRecognizer.current?.stop();
+        setIsListening(false);
+      } else {
+        webSpeechRecognizer.current?.start();
+        setIsListening(true);
+      }
+      return;
+    }
+
+    // Mobile
+    try {
+      if (isListening) {
+        audioRecorder.pause();
+        setIsListening(false);
+      } else {
+        audioRecorder.record();
+        setIsListening(true);
+      }
+    } catch (err: any) {
+      console.warn('[AskAI] Toggle listening error:', err);
+    }
+  };
+
+  const handleDoneVoice = async () => {
+    if (Platform.OS === 'web') {
+      setIsListening(false);
+      setIsVoiceModalVisible(false);
+      const spokenText = webSpeechRecognizer.current ? webSpeechRecognizer.current.stop() : liveTranscript;
+      const finalTranscript = (spokenText || liveTranscript).trim();
+      if (finalTranscript) {
+        setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${finalTranscript}` : finalTranscript));
+        showToast('Voice transcribed into input. You can edit it now.');
+      } else {
+        showToast('No speech recognized. Please try again.');
+      }
+      setLiveTranscript('');
+      return;
+    }
+
+    // Android Expo Go
+    try {
+      setIsListening(false);
+      setIsTranscribing(true);
+
+      let audioUri = audioRecorder.uri;
+      try {
+        const stopResult = (await audioRecorder.stop()) as any;
+        if (stopResult && typeof stopResult === 'object' && stopResult.url) {
+          audioUri = stopResult.url;
+        }
+      } catch (stopErr) {
+        console.warn('[AskAI] audioRecorder.stop notice:', stopErr);
+      }
+
+      if (!audioUri) {
+        audioUri = audioRecorder.uri;
+      }
+
+      if (!audioUri) {
+        setIsVoiceModalVisible(false);
+        setIsTranscribing(false);
+        showToast('No audio recorded. Please try again.');
+        return;
+      }
+
+      showToast('Transcribing your speech with AI...');
+      const transcription = await transcribeAudioFile(audioUri);
+
+      setIsVoiceModalVisible(false);
+      setIsTranscribing(false);
+
+      if (transcription && transcription.length > 0) {
+        setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${transcription}` : transcription));
+        showToast('Voice transcribed into input. You can edit it now.');
+      } else {
+        showToast('No speech detected. Please speak clearly and try again.');
+      }
+    } catch (err: any) {
+      console.error('[AskAI] Audio transcription error:', err);
+      setIsVoiceModalVisible(false);
+      setIsTranscribing(false);
+      showToast('Could not transcribe audio. Please try again or type.');
+    }
+  };
+
+  const handleCancelVoice = async () => {
     setIsListening(false);
     setIsVoiceModalVisible(false);
-    const spokenTranscript =
-      "My dishwasher leaves white spots on glasses and dishes. The spots are hard to remove and make everything look cloudy. I've tried...";
-    setPrompt(spokenTranscript);
-    showToast('Voice transcribed successfully');
+    setIsTranscribing(false);
+    setLiveTranscript('');
+    if (Platform.OS === 'web') {
+      webSpeechRecognizer.current?.stop();
+    } else {
+      try {
+        await audioRecorder.stop();
+      } catch {}
+    }
   };
 
   const handleGetSolution = () => {
@@ -483,38 +645,63 @@ export default function AskAIScreen() {
         visible={isVoiceModalVisible}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsVoiceModalVisible(false)}
+        onRequestClose={handleCancelVoice}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.voiceModalCard}>
             <Pressable
-              onPress={() => setIsVoiceModalVisible(false)}
+              onPress={handleCancelVoice}
               style={styles.modalCloseButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close voice modal"
             >
               <Ionicons name="close" size={22} color={FigmaColors.text} />
             </Pressable>
 
             <Text style={styles.voiceModalTitle}>Speak Your Problem</Text>
-            <Text style={styles.voiceModalSubtitle}>We'll transcribe and analyze instantly</Text>
+            <Text style={styles.voiceModalSubtitle}>
+              Speak clearly — your words will become editable text
+            </Text>
 
             {/* Waveform graphic */}
             <View style={styles.waveformContainer}>
               <Animated.View style={[styles.waveCircle, { transform: [{ scale: waveAnim }] }]}>
-                <Ionicons name="pulse" size={56} color={FigmaColors.primary} />
+                <Ionicons
+                  name={isTranscribing ? 'cloud-upload' : 'pulse'}
+                  size={56}
+                  color={FigmaColors.primary}
+                />
               </Animated.View>
             </View>
 
             <Text style={styles.listeningText}>
-              {isListening ? 'Listening....' : 'Paused'}
+              {isTranscribing
+                ? 'Transcribing audio with AI...'
+                : isListening
+                ? 'Listening....'
+                : 'Paused'}
             </Text>
+
+            {/* Live transcript preview if available (Web) */}
+            {liveTranscript.length > 0 && (
+              <View style={styles.liveTranscriptBox}>
+                <Text style={styles.liveTranscriptText} numberOfLines={3}>
+                  "{liveTranscript}"
+                </Text>
+              </View>
+            )}
 
             {/* Mic Button */}
             <Pressable
-              onPress={() => setIsListening(!isListening)}
+              onPress={handleToggleListen}
+              disabled={isTranscribing}
               style={({ pressed }) => [
                 styles.voiceMicBigButton,
+                isTranscribing && { opacity: 0.6 },
                 pressed && styles.pressed,
               ]}
+              accessibilityRole="button"
+              accessibilityLabel={isListening ? 'Pause listening' : 'Resume listening'}
             >
               <Ionicons
                 name={isListening ? 'mic' : 'mic-off'}
@@ -524,7 +711,8 @@ export default function AskAIScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => setIsListening(!isListening)}
+              onPress={handleToggleListen}
+              disabled={isTranscribing}
               style={styles.pauseRow}
             >
               <Ionicons
@@ -537,12 +725,23 @@ export default function AskAIScreen() {
 
             <Pressable
               onPress={handleDoneVoice}
-              style={({ pressed }) => [styles.voiceDoneButton, pressed && styles.pressed]}
+              disabled={isTranscribing}
+              style={({ pressed }) => [
+                styles.voiceDoneButton,
+                isTranscribing && { opacity: 0.6 },
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Done and transcribe"
             >
-              <Text style={styles.voiceDoneButtonText}>Done</Text>
+              <Text style={styles.voiceDoneButtonText}>
+                {isTranscribing ? 'Transcribing...' : 'Done'}
+              </Text>
             </Pressable>
 
-            <Text style={styles.voiceHintText}>Hint: Speak Clearly and concisely.</Text>
+            <Text style={styles.voiceHintText}>
+              Hint: Speak clearly. You can edit the text before asking AI.
+            </Text>
           </View>
         </View>
       </Modal>
@@ -984,6 +1183,23 @@ const styles = StyleSheet.create({
     color: FigmaColors.textSecondary,
     fontWeight: '600',
     marginBottom: 20,
+  },
+  liveTranscriptBox: {
+    width: '100%',
+    backgroundColor: '#F8FAFA',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    maxHeight: 90,
+  },
+  liveTranscriptText: {
+    fontSize: 13,
+    color: FigmaColors.text,
+    lineHeight: 18,
+    fontStyle: 'italic',
+    textAlign: 'center',
   },
   voiceMicBigButton: {
     width: 72,

@@ -29,6 +29,13 @@ service cloud.firestore {
             && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
         }
       }
+
+      // Saved solutions: users/{userId}/savedSolutions/{savedSolutionId}
+      match /savedSolutions/{savedSolutionId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+      }
     }
   }
 }

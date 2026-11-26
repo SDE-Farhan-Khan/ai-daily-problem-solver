@@ -1,8 +1,9 @@
 import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useRouter, useFocusEffect } from 'expo-router';
+import { useState, useCallback } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Platform,
   Pressable,
@@ -13,55 +14,42 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-
-interface HistoryItem {
-  id: string;
-  query: string;
-  date: string;
-  tone: string;
-  format: string;
-}
-
-const INITIAL_HISTORY: HistoryItem[] = [
-  {
-    id: '1',
-    query: 'Plan a 3-day budget trip to Istanbul for two under $350 total (excluding flights). Prefer public transit, must-see highlights, cheap eats, and a Google-Maps-ready route each day.',
-    date: '18-10-2025',
-    tone: 'Simple',
-    format: 'Steps',
-  },
-  {
-    id: '2',
-    query: 'My Toyota Corolla 2016 pulls slightly right and the steering vibrates at 90 km/h. Tires are 6 months old. Give me a diagnosis order, simple at-home checks, and when to visit a mechanic.',
-    date: '19-10-2025',
-    tone: 'Expert',
-    format: 'Checklist',
-  },
-  {
-    id: '3',
-    query: 'Create a 20-minute, no-equipment workout I can do every morning in a small apartment: warm-up, strength, mobility, finisher. Goal is posture and energy.',
-    date: '20-10-2025',
-    tone: 'Simple',
-    format: 'Steps',
-  },
-  {
-    id: '4',
-    query: 'My 1-year-old Labrador barks and whines at night for 10-15 minutes. Daytime walks: 2x30 min. Crate trained but restless. Design a 7-day plan to reduce barking.',
-    date: '21-10-2025',
-    tone: 'Simple',
-    format: 'Steps',
-  },
-];
+import {
+  ConversationHistoryItem,
+  getConversations,
+  deleteConversation,
+  deleteAllConversations,
+} from '@/services/history-service';
+import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
 
 export default function HistoryScreen() {
   const router = useRouter();
-  const [historyItems, setHistoryItems] = useState(INITIAL_HISTORY);
+  const [historyItems, setHistoryItems] = useState<ConversationHistoryItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals & Selected Item
-  const [itemToDelete, setItemToDelete] = useState<HistoryItem | null>(null);
+  const [itemToDelete, setItemToDelete] = useState<ConversationHistoryItem | null>(null);
   const [isDeleteAllModalVisible, setIsDeleteAllModalVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      const items = await getConversations();
+      setHistoryItems(items);
+    } catch (err: any) {
+      console.warn('[HistoryScreen] Failed to load history:', err?.message || err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadHistory();
+    }, [loadHistory])
+  );
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -69,31 +57,54 @@ export default function HistoryScreen() {
   };
 
   const handleCopyPrompt = (text: string) => {
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
     showToast('Prompt copied to clipboard');
   };
 
-  const handleCardPress = (item: HistoryItem) => {
+  const handleCardPress = (item: ConversationHistoryItem) => {
+    if (item.solution) {
+      setLatestSolution(item.solution);
+      setLatestImageUri(null);
+    }
     router.push({
       pathname: '/result',
       params: {
         prompt: item.query,
-        category: 'History',
+        category: item.solution?.category || 'History',
+        solutionId: item.id,
       },
     });
   };
 
-  const handleConfirmDeleteOne = () => {
+  const handleConfirmDeleteOne = async () => {
     if (itemToDelete) {
-      setHistoryItems((prev) => prev.filter((i) => i.id !== itemToDelete.id));
+      const targetId = itemToDelete.id;
       setItemToDelete(null);
+      // Optimistic UI update
+      setHistoryItems((prev) => prev.filter((i) => i.id !== targetId));
       showToast('Delete Successfully');
+      try {
+        await deleteConversation(targetId);
+      } catch (err) {
+        console.warn('[HistoryScreen] Delete single error:', err);
+        loadHistory();
+      }
     }
   };
 
-  const handleConfirmDeleteAll = () => {
-    setHistoryItems([]);
+  const handleConfirmDeleteAll = async () => {
     setIsDeleteAllModalVisible(false);
+    // Optimistic UI update
+    setHistoryItems([]);
     showToast('Delete All Successfully');
+    try {
+      await deleteAllConversations();
+    } catch (err) {
+      console.warn('[HistoryScreen] Delete all error:', err);
+      loadHistory();
+    }
   };
 
   const filteredItems = searchQuery.trim()
@@ -157,7 +168,12 @@ export default function HistoryScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {filteredItems.length === 0 ? (
+        {isLoading && historyItems.length === 0 ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={FigmaColors.primary} />
+            <Text style={styles.loadingText}>Loading history...</Text>
+          </View>
+        ) : filteredItems.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconCircle}>
               <Ionicons
@@ -507,6 +523,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: FigmaColors.textSecondary,
     fontWeight: '500',
+  },
+  loadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 80,
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: FigmaColors.textSecondary,
+    fontWeight: '600',
   },
   emptyContainer: {
     alignItems: 'center',
