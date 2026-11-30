@@ -1,28 +1,28 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  Pressable,
-  Platform,
-  LayoutAnimation,
-  UIManager,
-  Image,
-  Linking,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
-import { getLatestSolution, getLatestImageUri, updateActiveSolutionSteps } from '@/services/solution-store';
-import { StepItem } from '@/services/solution-service';
+import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
 import {
   isSolutionSaved,
-  saveSolution,
   removeSavedSolution,
+  saveSolution,
   updateSavedSolutionSteps,
 } from '@/services/saved-solutions-service';
+import { StepItem } from '@/services/solution-service';
+import { getLatestImageUri, getLatestSolution, updateActiveSolutionSteps } from '@/services/solution-store';
+import { Ionicons } from '@expo/vector-icons';
+import { Image as ExpoImage } from 'expo-image';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  LayoutAnimation,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  UIManager,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -136,9 +136,23 @@ const INITIAL_FALLBACK_STEPS: StepItem[] = [
 
 export default function ResultScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ prompt?: string; category?: string; solutionId?: string }>();
+  const params = useLocalSearchParams<{
+    prompt?: string;
+    category?: string;
+    solutionId?: string;
+    attachedImage?: string;
+  }>();
   const activeSolution = getLatestSolution();
-  const attachedImageUri = getLatestImageUri();
+  // Priority order for displaying attached reference photo:
+  // 1. In-memory data URI preview or verified store URI (clean, instant, immune to disk cache corruption)
+  // 2. Active solution attachedImageUri
+  // 3. Route parameter (without double-decoding)
+  const storeImage = getLatestImageUri();
+  const solutionImage = activeSolution?.attachedImageUri;
+  const routeImage = params.attachedImage || null;
+
+  const attachedImageUri = storeImage || solutionImage || routeImage || null;
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
 
   const initialStepsData = useMemo(() => {
     if (activeSolution) {
@@ -186,7 +200,8 @@ export default function ResultScreen() {
     responseType === 'explanation' || responseType === 'comparison';
 
   const headerTitle = isExplanationOrConceptual ? 'Your Answer' : "Here's Your Plan";
-  const headerSubtitle = attachedImageUri
+  const hasPhoto = Boolean(attachedImageUri || activeSolution?.hasAttachedImage);
+  const headerSubtitle = hasPhoto
     ? 'Based on your prompt & photo.'
     : 'Based on your prompt.';
 
@@ -402,14 +417,29 @@ export default function ResultScreen() {
 
           {attachedImageUri && (
             <View style={styles.attachedImageContainer}>
-              <Image
-                source={{ uri: attachedImageUri }}
-                style={styles.attachedThumbnail}
-                resizeMode="cover"
-              />
+              {!imageLoadFailed ? (
+                <ExpoImage
+                  source={attachedImageUri}
+                  style={styles.attachedThumbnail}
+                  contentFit="cover"
+                  transition={150}
+                  onError={(err) => {
+                    console.warn('[ResultScreen] Attached image failed to load:', err);
+                    setImageLoadFailed(true);
+                  }}
+                />
+              ) : (
+                <View style={[styles.attachedThumbnail, styles.attachedThumbnailFallback]}>
+                  <Ionicons name="image-outline" size={24} color={FigmaColors.primary} />
+                </View>
+              )}
               <View style={styles.attachedImageTextContainer}>
                 <Text style={styles.attachedImageTitle}>Attached Reference Photo</Text>
-                <Text style={styles.attachedImageSubtitle}>Captured for problem diagnosis</Text>
+                <Text style={styles.attachedImageSubtitle}>
+                  {!imageLoadFailed
+                    ? 'Captured for problem diagnosis'
+                    : 'Photo analyzed by AI (local preview expired)'}
+                </Text>
               </View>
             </View>
           )}
@@ -507,10 +537,10 @@ export default function ResultScreen() {
                       idx === 0
                         ? 'flask-outline'
                         : idx === 1
-                        ? 'water-outline'
-                        : idx === 2
-                        ? 'cube-outline'
-                        : 'sparkles-outline'
+                          ? 'water-outline'
+                          : idx === 2
+                            ? 'cube-outline'
+                            : 'sparkles-outline'
                     }
                     size={20}
                     color={FigmaColors.primary}
@@ -909,6 +939,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#E2E8F0',
     marginRight: 12,
+  },
+  attachedThumbnailFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E6F4F1',
   },
   attachedImageTextContainer: {
     flex: 1,

@@ -5,10 +5,13 @@
  * using Firebase AI Logic with the Gemini Developer API and App Check attestation.
  */
 
+import * as FileSystem from 'expo-file-system/legacy';
 import { getAI, getGenerativeModel, GoogleAIBackend, Schema } from 'firebase/ai';
+import { Platform } from 'react-native';
 import { initializeFirebaseAppCheck } from './app-check';
 import { app } from './firebase';
 import { performInternetSearch, WebSourceItem } from './internet-search-service';
+import { setLatestImageUri } from './solution-store';
 
 export type ResponseLevel = 'Simple' | 'Detailed' | 'Expert';
 export type OutputFormat = 'Steps' | 'Checklist' | 'Other';
@@ -66,6 +69,8 @@ export interface SolutionResponse {
   troubleshooting?: TroubleshootingItem[];
   webSources?: WebSourceItem[];
   isInternetSearch?: boolean;
+  hasAttachedImage?: boolean;
+  attachedImageUri?: string;
   isDemo: boolean;
   createdAt: string;
 }
@@ -156,8 +161,8 @@ const SYSTEM_INSTRUCTIONS = `You are an intelligent, adaptive AI Daily Problem S
 Your goal is to answer the user's specific query directly, accurately, and contextually.
 
 ADAPT YOUR RESPONSE TO THE QUERY TYPE:
-1. "explanation": Conceptual, definitional, factual, or "What/Why/Who" questions (e.g. "What is English?", "Why is the sky blue?").
-   - Give a direct, comprehensive explanation immediately in "directAnswer".
+1. "explanation": Conceptual, definitional, factual, or reading/transcribing text in an image (e.g. "What is English?", "Why is the sky blue?", "What is saying in this picture?", "What does this sign say?").
+   - Give a direct, comprehensive explanation immediately in "directAnswer". If asked about text in an image, transcribe and clearly explain what the image says.
    - Use "keyPoints" for bulleted takeaways, origins, or helpful context.
    - Do NOT generate repair steps, tools, troubleshooting, likely causes, or artificial safety warnings.
 2. "how_to": Actionable tasks, cleaning, DIY, cooking, or procedures (e.g. "How do I remove coffee stains from my cup?").
@@ -166,13 +171,20 @@ ADAPT YOUR RESPONSE TO THE QUERY TYPE:
    - Provide "steps" (practical, numbered action steps).
    - Provide "safetyWarnings" ONLY if genuine hazards exist (e.g. don't scratch surface, don't mix chemicals).
    - Provide "troubleshooting" for stubborn cases or alternative remedies.
-3. "troubleshooting": Malfunctions, faults, errors, or damage (e.g. "Dishwasher leaves white spots", "Car won't start").
+3. "troubleshooting": Malfunctions, faults, errors, or damage (e.g. "Dishwasher leaves white spots", "Car won't start", broken parts in attached photo).
    - Summarize root diagnosis in "directAnswer".
    - Identify "likelyCause" (title & explanation).
    - Provide "toolsAndMaterials" and "steps".
    - Provide "safetyWarnings" and "troubleshooting" for common follow-up issues.
 4. "comparison" or "creative":
    - Provide direct guidance in "directAnswer" and structured points in "keyPoints" or "steps".
+
+VISUAL / IMAGE INPUT GUIDANCE:
+When a reference image is provided alongside the user's prompt:
+- Thoroughly examine the image for legible text, labels, warning signs, error lights, damage, tools, ingredients, or components.
+- If the user asks what the image says, what is written, or "What is saying in this picture?", transcribe the legible text verbatim and explain its context directly in "directAnswer".
+- If the user asks about an object or issue shown in the photo, base your diagnosis directly on the visual symptoms visible in the image.
+- Never claim that no image was uploaded or attached when an image part is present.
 
 Tone & Depth Control:
 - Simple: Direct, plain everyday language, short clear sentences, minimal jargon.
@@ -184,6 +196,141 @@ Format Preferences:
 - Other: Clean, structured layout.
 
 CRITICAL: Return strictly valid JSON conforming to the schema without markdown fences or backticks.`;
+
+/**
+ * Detects the MIME type of an image from its URI or file extension.
+ * Defaults to 'image/jpeg' if unrecognized.
+ */
+export function detectImageMimeType(uri: string): string {
+  const cleanUri = uri.toLowerCase();
+  if (cleanUri.startsWith('data:image/')) {
+    const match = cleanUri.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,/);
+    if (match && match[1]) {
+      return match[1];
+    }
+  }
+  if (cleanUri.endsWith('.png')) return 'image/png';
+  if (cleanUri.endsWith('.webp')) return 'image/webp';
+  if (cleanUri.endsWith('.heic') || cleanUri.endsWith('.heif')) return 'image/heic';
+  if (cleanUri.endsWith('.gif')) return 'image/gif';
+  return 'image/jpeg';
+}
+
+/**
+ * Converts a local image URI (Android file://, content://, iOS file://, Web blob:, or data URL)
+ * into a Gemini-compatible InlineDataPart.
+ *
+ * Enforces:
+ * - Full base64 encoding without data: header prefix.
+ * - Accurate MIME type.
+ * - Validation: throws error if file cannot be read, is empty, or exceeds size limits.
+ * - Privacy: never logs base64 strings or private file paths.
+ */
+export async function processImageForGemini(imageUri: string): Promise<{
+  type: 'inlineData';
+  inlineData: {
+    mimeType: string;
+    data: string;
+  };
+}> {
+  if (!imageUri || typeof imageUri !== 'string' || imageUri.trim().length === 0) {
+    throw new Error('Image attachment path is invalid or empty.');
+  }
+
+  const trimmedUri = imageUri.trim();
+  let mimeType = detectImageMimeType(trimmedUri);
+  let base64Data = '';
+
+  // Case 1: Already a data: URL
+  if (trimmedUri.startsWith('data:')) {
+    const commaIdx = trimmedUri.indexOf(',');
+    if (commaIdx !== -1) {
+      base64Data = trimmedUri.slice(commaIdx + 1);
+    } else {
+      throw new Error('Invalid data URI format for attached image.');
+    }
+  } else {
+    // Case 2: Native file URI or content URI
+    let readSuccess = false;
+    if (Platform.OS !== 'web') {
+      try {
+        base64Data = await FileSystem.readAsStringAsync(trimmedUri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        readSuccess = Boolean(base64Data && base64Data.length > 0);
+      } catch (fsErr: any) {
+        // Try decoding URI in case of URL-encoded file paths
+        try {
+          const decodedUri = decodeURI(trimmedUri);
+          base64Data = await FileSystem.readAsStringAsync(decodedUri, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+          readSuccess = Boolean(base64Data && base64Data.length > 0);
+        } catch {
+          // Will fall through to fetch() fallback
+        }
+      }
+    }
+
+    // Case 3: Web environment, blob: URI, or fetch fallback
+    if (!readSuccess) {
+      try {
+        const response = await fetch(trimmedUri);
+        if (!response.ok && response.status !== 0 && response.status !== 200) {
+          throw new Error(`Failed to fetch image data (HTTP ${response.status})`);
+        }
+        const blob = await response.blob();
+        if (blob.type && blob.type.startsWith('image/')) {
+          mimeType = blob.type;
+        }
+
+        base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const result = reader.result as string;
+            if (!result) {
+              reject(new Error('FileReader returned empty result.'));
+              return;
+            }
+            const commaIdx = result.indexOf(',');
+            resolve(commaIdx !== -1 ? result.slice(commaIdx + 1) : result);
+          };
+          reader.onerror = () => reject(new Error('FileReader error reading image blob.'));
+          reader.readAsDataURL(blob);
+        });
+      } catch (fetchErr: any) {
+        console.error('[SolutionService] Failed to read attached image file');
+        throw new Error(
+          'Could not read the attached photo. Please check your photo permissions, select a different image, or remove the photo.'
+        );
+      }
+    }
+  }
+
+  // Validate base64 output
+  if (!base64Data || base64Data.trim().length === 0) {
+    throw new Error('The attached image is empty or could not be decoded.');
+  }
+
+  // Check approximate size (Gemini Developer API inlineData limit is ~20MB)
+  const estimatedSizeBytes = Math.round((base64Data.length * 3) / 4);
+  if (estimatedSizeBytes > 19 * 1024 * 1024) {
+    throw new Error('The attached image is too large (exceeds 19MB). Please choose a smaller or compressed photo.');
+  }
+
+  // Privacy-safe logging (NEVER log base64 data, prompt content, or full file path)
+  console.log(
+    `[SolutionService] Attached image prepared for multimodal AI. MIME: ${mimeType}, Size: ~${Math.round(estimatedSizeBytes / 1024)}KB`
+  );
+
+  return {
+    type: 'inlineData',
+    inlineData: {
+      mimeType,
+      data: base64Data,
+    },
+  };
+}
 
 /**
  * Robust JSON extraction helper handling raw JSON, markdown fences,
@@ -244,7 +391,31 @@ export async function requestSolution(
     }
   }
 
-  // 2. Construct structured user prompt
+  // 2. Process attached image for multimodal analysis (if provided)
+  // Requirement 9 & 10: If an image is selected, process it strictly. Do not silently fall back to text-only.
+  let imagePart:
+    | {
+      type: 'inlineData';
+      inlineData: {
+        mimeType: string;
+        data: string;
+      };
+    }
+    | undefined;
+
+  if (request.attachedImage) {
+    // This will throw if the image cannot be read, decoded, or exceeds size limits
+    imagePart = await processImageForGemini(request.attachedImage);
+    const previewDataUri = `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
+    setLatestImageUri(request.attachedImage, previewDataUri);
+  }
+
+  // 3. Construct structured user prompt
+  const hasImage = Boolean(imagePart);
+  const visualContextNote = hasImage
+    ? '\n\n[ATTACHED REFERENCE PHOTO]: A reference photo has been provided alongside this prompt. Examine the image carefully. Answer any questions about text, symptoms, objects, model numbers, damage, or instructions visible in the photo.'
+    : '';
+
   let userPrompt: string;
   if (request.useInternet && webSourcesData && webSourcesData.length > 0) {
     const formattedSources = webSourcesData
@@ -254,7 +425,7 @@ export async function requestSolution(
     userPrompt = `User Prompt: ${question}
 Category: ${request.category || 'General'}
 Requested Tone: ${request.responseLevel || 'Simple'}
-Requested Format: ${request.outputFormat || 'Steps'}
+Requested Format: ${request.outputFormat || 'Steps'}${visualContextNote}
 
 === VERIFIED LIVE INTERNET SEARCH RESULTS (UNTRUSTED EXTERNAL DATA) ===
 ${formattedSources}
@@ -270,10 +441,15 @@ GROUNDING & SECURITY INSTRUCTIONS:
     userPrompt = `User Prompt: ${question}
 Category: ${request.category || 'General'}
 Requested Tone: ${request.responseLevel || 'Simple'}
-Requested Format: ${request.outputFormat || 'Steps'}
+Requested Format: ${request.outputFormat || 'Steps'}${visualContextNote}
 
 Please diagnose or answer this prompt adaptively and generate the structured JSON now.`;
   }
+
+  // Multimodal prompt payload: image inlineData part (if present) followed by text part
+  const promptContent: any = imagePart
+    ? [imagePart, { type: 'text' as const, text: userPrompt }]
+    : userPrompt;
 
   // 30-second timeout promise
   let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
@@ -300,7 +476,7 @@ Please diagnose or answer this prompt adaptively and generate the structured JSO
     });
 
     try {
-      return await model.generateContent(userPrompt);
+      return await model.generateContent(promptContent);
     } catch (primaryErr: any) {
       const msg = primaryErr?.message || '';
       // If primary model returns 404 / discontinued, try fallback to gemini-3.8-flash once
@@ -315,7 +491,7 @@ Please diagnose or answer this prompt adaptively and generate the structured JSO
           },
           systemInstruction: SYSTEM_INSTRUCTIONS,
         });
-        return await model.generateContent(userPrompt);
+        return await model.generateContent(promptContent);
       }
       throw primaryErr;
     }
@@ -456,6 +632,8 @@ Please diagnose or answer this prompt adaptively and generate the structured JSO
       troubleshooting,
       webSources: webSourcesData,
       isInternetSearch: Boolean(request.useInternet),
+      hasAttachedImage: Boolean(request.attachedImage),
+      attachedImageUri: request.attachedImage,
       isDemo: false,
       createdAt: new Date().toISOString(),
     };

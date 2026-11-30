@@ -66,7 +66,7 @@ export default function HistoryScreen() {
   const handleCardPress = (item: ConversationHistoryItem) => {
     if (item.solution) {
       setLatestSolution(item.solution);
-      setLatestImageUri(null);
+      setLatestImageUri(item.solution.attachedImageUri || null);
     }
     router.push({
       pathname: '/result',
@@ -74,6 +74,7 @@ export default function HistoryScreen() {
         prompt: item.query,
         category: item.solution?.category || 'History',
         solutionId: item.id,
+        attachedImage: item.solution?.attachedImageUri || undefined,
       },
     });
   };

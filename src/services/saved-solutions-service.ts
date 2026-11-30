@@ -185,6 +185,12 @@ export async function saveSolution(
       steps: activeSteps,
     })
   );
+
+  // Requirement 13: Never store large base64 data URIs inside Firestore documents
+  if (sanitizedSolution.attachedImageUri && sanitizedSolution.attachedImageUri.startsWith('data:')) {
+    delete sanitizedSolution.attachedImageUri;
+  }
+
   const sanitizedSteps = JSON.parse(JSON.stringify(activeSteps));
 
   const savedItemData = {

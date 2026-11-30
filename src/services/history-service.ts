@@ -97,6 +97,11 @@ export async function saveConversation(solution: SolutionResponse): Promise<void
     // Sanitize solution payload to strip undefined fields that Firestore rejects
     const sanitizedSolution = JSON.parse(JSON.stringify(solution));
 
+    // Requirement 13: Never store large base64 data URIs inside Firestore documents
+    if (sanitizedSolution.attachedImageUri && sanitizedSolution.attachedImageUri.startsWith('data:')) {
+      delete sanitizedSolution.attachedImageUri;
+    }
+
     const conversationData = {
       id: solution.requestId,
       userId: uid,

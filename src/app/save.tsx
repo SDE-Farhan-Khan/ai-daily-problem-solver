@@ -61,7 +61,7 @@ export default function SaveScreen() {
         steps: guide.steps || guide.solution.steps,
       };
       setLatestSolution(restoredSolution);
-      setLatestImageUri(null);
+      setLatestImageUri(guide.solution.attachedImageUri || null);
     }
     router.push({
       pathname: '/result',
@@ -69,6 +69,7 @@ export default function SaveScreen() {
         prompt: guide.originalQuestion || guide.title,
         category: guide.category,
         solutionId: guide.id,
+        attachedImage: guide.solution?.attachedImageUri || undefined,
       },
     });
   };

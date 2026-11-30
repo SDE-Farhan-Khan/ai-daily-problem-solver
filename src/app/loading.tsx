@@ -23,6 +23,13 @@ const STATUS_STEPS = [
   'Preparing step-by-step plan...',
 ];
 
+const STATUS_STEPS_IMAGE = [
+  'Processing attached photo...',
+  'Analyzing visual details with Gemini...',
+  'Synthesizing tailored diagnosis...',
+  'Finalizing step-by-step solution...',
+];
+
 const STATUS_STEPS_WEB = [
   'Connecting to live web search...',
   'Retrieving current sources via Tavily...',
@@ -42,7 +49,12 @@ export default function LoadingScreen() {
   }>();
 
   const isWebSearch = params.useInternet === 'true';
-  const activeStatusSteps = isWebSearch ? STATUS_STEPS_WEB : STATUS_STEPS;
+  const hasImage = Boolean(params.attachedImage);
+  const activeStatusSteps = isWebSearch
+    ? STATUS_STEPS_WEB
+    : hasImage
+    ? STATUS_STEPS_IMAGE
+    : STATUS_STEPS;
 
   const [statusIndex, setStatusIndex] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -112,7 +124,9 @@ export default function LoadingScreen() {
 
       // Cache the result in memory store for the result screen
       setLatestSolution(apiResult);
-      setLatestImageUri(params.attachedImage || null);
+      if (!params.attachedImage) {
+        setLatestImageUri(null);
+      }
 
       // Automatically save question and solution to Firestore conversation history
       try {
@@ -131,6 +145,7 @@ export default function LoadingScreen() {
           prompt: apiResult.originalQuestion,
           category: apiResult.category || params.category || 'Household',
           solutionId: apiResult.requestId,
+          attachedImage: params.attachedImage || undefined,
         },
       });
     } catch (err: any) {

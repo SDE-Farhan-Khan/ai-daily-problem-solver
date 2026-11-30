@@ -6,13 +6,13 @@ import {
   ScrollView,
   TextInput,
   Pressable,
-  Image,
   Modal,
   Platform,
   KeyboardAvoidingView,
   Animated,
   Alert,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -27,6 +27,7 @@ import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 import { transcribeAudioFile, WebSpeechRecognizer } from '@/services/voice-service';
 import { useNetworkConnectivity } from '@/services/network-service';
+import { setLatestImageUri } from '@/services/solution-store';
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
@@ -129,9 +130,11 @@ export default function AskAIScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAttachedImage(result.assets[0].uri);
+        const photoUri = result.assets[0].uri;
+        setAttachedImage(photoUri);
+        setLatestImageUri(photoUri);
         setIsPhotoModalVisible(false);
-        showToast('Photo captured & attached (local preview)');
+        showToast('Photo captured & attached');
       }
     } catch (err) {
       console.error('Camera error:', err);
@@ -159,9 +162,11 @@ export default function AskAIScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAttachedImage(result.assets[0].uri);
+        const photoUri = result.assets[0].uri;
+        setAttachedImage(photoUri);
+        setLatestImageUri(photoUri);
         setIsPhotoModalVisible(false);
-        showToast('Photo selected from gallery (local preview)');
+        showToast('Photo selected & attached');
       }
     } catch (err) {
       console.error('Gallery error:', err);
@@ -171,6 +176,7 @@ export default function AskAIScreen() {
 
   const handleRemovePhoto = () => {
     setAttachedImage(null);
+    setLatestImageUri(null);
     setIsPhotoModalVisible(false);
     showToast('Photo removed');
   };
@@ -340,6 +346,9 @@ export default function AskAIScreen() {
       return;
     }
 
+    // Cache the pristine original image URI in solution-store before navigation
+    setLatestImageUri(attachedImage || null);
+
     // Navigate to Figma Loading Screen which calls backend API and transitions to Result Screen
     router.push({
       pathname: '/loading',
@@ -431,10 +440,11 @@ export default function AskAIScreen() {
             {/* Attached Photo Preview */}
             {attachedImage && (
               <View style={styles.imagePreviewWrapper}>
-                <Image
+                <ExpoImage
                   source={{ uri: attachedImage }}
                   style={styles.imagePreview}
-                  resizeMode="cover"
+                  contentFit="cover"
+                  transition={200}
                 />
                 <View style={styles.imageBadgeOverlay}>
                   <Ionicons name="image-outline" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
