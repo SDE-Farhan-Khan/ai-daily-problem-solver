@@ -1,0 +1,19 @@
+{
+  "name": "ai-daily-problem-solver-search",
+  "version": "1.0.0",
+  "description": "Cloudflare Worker proxy for Tavily Search with Firebase Auth and credit protection",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": ["cloudflare", "worker", "tavily", "firebase", "search"],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241127.0",
+    "typescript": "~5.6.3",
+    "wrangler": "^3.90.0"
+  }
+}

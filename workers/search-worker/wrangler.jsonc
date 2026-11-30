@@ -1,0 +1,42 @@
+/**
+ * Cloudflare Worker Configuration
+ * Worker Name: ai-daily-problem-solver-search
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ai-daily-problem-solver-search",
+  "main": "src/index.ts",
+  "compatibility_date": "2024-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Public non-sensitive environment variables
+  "vars": {
+    "FIREBASE_PROJECT_ID": "ai-daily-problem-solver-dev",
+    "MONTHLY_CREDIT_BUDGET": "900", // Hard circuit breaker cap (out of 1000 free credits)
+    "CACHE_TTL_SECONDS": "86400"     // 24 hours edge cache for repeated search queries
+  },
+
+  // Cloudflare native rate limiting binding
+  // Note: Evaluated per Cloudflare Edge Point of Presence (PoP)
+  "unsafe": {
+    "bindings": [
+      {
+        "name": "RATE_LIMITER",
+        "type": "ratelimit",
+        "namespace_id": "1001",
+        "simple": {
+          "limit": 10,
+          "period": 60
+        }
+      }
+    ]
+  },
+
+  // Cloudflare KV namespace for monthly credit budget tracking
+  "kv_namespaces": [
+    {
+      "binding": "SEARCH_BUDGET_KV",
+      "id": "8bd8d2a637a04ac285e3962c5f38e980"
+    }
+  ]
+}

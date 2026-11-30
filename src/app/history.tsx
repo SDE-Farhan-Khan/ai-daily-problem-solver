@@ -236,6 +236,12 @@ export default function HistoryScreen() {
                   <View style={styles.cardFooterRow}>
                     <Text style={styles.dateText}>{item.date}</Text>
                     <View style={styles.footerBadges}>
+                      {item.solution?.isInternetSearch && (
+                        <View style={styles.webBadgeRow}>
+                          <Ionicons name="globe-outline" size={12} color="#0D9488" style={{ marginRight: 3 }} />
+                          <Text style={styles.webBadgeText}>Web</Text>
+                        </View>
+                      )}
                       <Text style={styles.metaBadgeText}>{item.tone}</Text>
                       <Text style={styles.metaBadgeText}>{item.format}</Text>
                     </View>
@@ -517,7 +523,21 @@ const styles = StyleSheet.create({
   },
   footerBadges: {
     flexDirection: 'row',
-    gap: 16,
+    alignItems: 'center',
+    gap: 14,
+  },
+  webBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#CCFBF1',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+  },
+  webBadgeText: {
+    fontSize: 11,
+    color: '#0F766E',
+    fontWeight: '700',
   },
   metaBadgeText: {
     fontSize: 12,

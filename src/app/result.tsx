@@ -415,6 +415,12 @@ export default function ResultScreen() {
           )}
 
           <View style={styles.problemTagsRow}>
+            {activeSolution?.isInternetSearch && (
+              <View style={[styles.lockBadge, styles.webVerifiedBadge]}>
+                <Ionicons name="globe" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+                <Text style={styles.lockBadgeText}>Web Sources</Text>
+              </View>
+            )}
             <View style={styles.lockBadge}>
               <Ionicons name="sparkles" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
               <Text style={styles.lockBadgeText}>{activeTone}</Text>
@@ -664,6 +670,49 @@ export default function ResultScreen() {
           </View>
         )}
 
+        {/* Card: Web Sources & Citations (When Live Search was used) */}
+        {activeSolution?.webSources && activeSolution.webSources.length > 0 && (
+          <View style={styles.card}>
+            <View style={styles.webSourcesHeaderRow}>
+              <Ionicons name="globe-outline" size={20} color={FigmaColors.primary} style={{ marginRight: 8 }} />
+              <Text style={styles.cardSectionTitle}>Web Sources & Citations</Text>
+            </View>
+            <Text style={styles.webSourcesSubtitle}>
+              Sources found through live web search. Tap to read the original articles.
+            </Text>
+            <View style={styles.webSourcesList}>
+              {activeSolution.webSources.map((source, idx) => (
+                <Pressable
+                  key={`web-source-${idx}`}
+                  onPress={() => {
+                    if (source.url) {
+                      Linking.openURL(source.url).catch((err) =>
+                        console.warn('[Result] Could not open URL:', source.url, err)
+                      );
+                    }
+                  }}
+                  style={({ pressed }) => [styles.webSourceCard, pressed && styles.pressed]}
+                  accessibilityRole="link"
+                  accessibilityLabel={source.title}
+                >
+                  <View style={styles.webSourceIconCircle}>
+                    <Ionicons name="open-outline" size={16} color={FigmaColors.primary} />
+                  </View>
+                  <View style={styles.webSourceTextContainer}>
+                    <Text style={styles.webSourceTitle} numberOfLines={2}>
+                      {source.title}
+                    </Text>
+                    <Text style={styles.webSourceUrl} numberOfLines={1}>
+                      {source.url}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={FigmaColors.textMuted} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
+
         {/* Bottom CTA to Save */}
         <Pressable
           onPress={handleSaveToggle}
@@ -891,6 +940,9 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
+  },
+  webVerifiedBadge: {
+    backgroundColor: '#0D9488',
   },
   causeHeadlineRow: {
     flexDirection: 'row',
@@ -1156,6 +1208,54 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: '#FFFFFF',
+  },
+  webSourcesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  webSourcesSubtitle: {
+    fontSize: 12,
+    color: FigmaColors.textSecondary,
+    marginBottom: 12,
+    lineHeight: 17,
+  },
+  webSourcesList: {
+    gap: 10,
+  },
+  webSourceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFA',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2EBEA',
+  },
+  webSourceIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#E6F4F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+  },
+  webSourceTextContainer: {
+    flex: 1,
+    marginRight: 8,
+  },
+  webSourceTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: FigmaColors.text,
+    lineHeight: 18,
+    marginBottom: 2,
+  },
+  webSourceUrl: {
+    fontSize: 11,
+    color: FigmaColors.primary,
+    fontWeight: '500',
   },
   toastContainer: {
     position: 'absolute',

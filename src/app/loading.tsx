@@ -23,6 +23,13 @@ const STATUS_STEPS = [
   'Preparing step-by-step plan...',
 ];
 
+const STATUS_STEPS_WEB = [
+  'Connecting to live web search...',
+  'Retrieving current sources via Tavily...',
+  'Grounding facts with Gemini AI...',
+  'Finalizing verified solution plan...',
+];
+
 export default function LoadingScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -31,7 +38,11 @@ export default function LoadingScreen() {
     responseLevel?: ResponseLevel;
     format?: OutputFormat;
     attachedImage?: string;
+    useInternet?: string;
   }>();
+
+  const isWebSearch = params.useInternet === 'true';
+  const activeStatusSteps = isWebSearch ? STATUS_STEPS_WEB : STATUS_STEPS;
 
   const [statusIndex, setStatusIndex] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -94,6 +105,7 @@ export default function LoadingScreen() {
           category: params.category || 'Fix Household Problems',
           outputFormat: params.format || 'Steps',
           attachedImage: params.attachedImage,
+          useInternet: isWebSearch,
         }),
         minDisplayTime,
       ]);
@@ -134,14 +146,14 @@ export default function LoadingScreen() {
     let statusTimer: any = null;
     if (isLoading) {
       statusTimer = setInterval(() => {
-        setStatusIndex((prev) => (prev < STATUS_STEPS.length - 1 ? prev + 1 : prev));
+        setStatusIndex((prev) => (prev < activeStatusSteps.length - 1 ? prev + 1 : prev));
       }, 700);
     }
 
     return () => {
       if (statusTimer) clearInterval(statusTimer);
     };
-  }, [isLoading]);
+  }, [isLoading, activeStatusSteps.length]);
 
   useEffect(() => {
     executeRequest();
@@ -243,7 +255,7 @@ export default function LoadingScreen() {
 
             {/* Dynamic Status Pill */}
             <View style={styles.statusWrapper}>
-              <Text style={styles.statusText}>{STATUS_STEPS[statusIndex]}</Text>
+              <Text style={styles.statusText}>{activeStatusSteps[statusIndex]}</Text>
             </View>
           </>
         )}

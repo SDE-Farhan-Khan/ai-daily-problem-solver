@@ -155,6 +155,12 @@ export default function SaveScreen() {
 
                     {/* Badges */}
                     <View style={styles.badgesRow}>
+                      {guide.solution?.isInternetSearch && (
+                        <View style={[styles.tagBadge, styles.webTagBadge]}>
+                          <Ionicons name="globe-outline" size={10} color="#0F766E" style={{ marginRight: 3 }} />
+                          <Text style={styles.webTagText}>Web</Text>
+                        </View>
+                      )}
                       <View style={styles.tagBadge}>
                         <Text style={styles.tagText}>{guide.outputFormat}</Text>
                       </View>
@@ -349,10 +355,20 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   tagBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 8,
     backgroundColor: '#F1F5F5',
+  },
+  webTagBadge: {
+    backgroundColor: '#CCFBF1',
+  },
+  webTagText: {
+    fontSize: 11,
+    color: '#0F766E',
+    fontWeight: '700',
   },
   tagText: {
     fontSize: 11,

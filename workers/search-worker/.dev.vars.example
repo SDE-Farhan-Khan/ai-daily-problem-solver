@@ -1,0 +1,5 @@
+# Local Development Secrets Template
+# Rename this file to .dev.vars for local testing with `npx wrangler dev`
+# NEVER commit .dev.vars to Git!
+
+TAVILY_API_KEY=tvly-your-test-key-here

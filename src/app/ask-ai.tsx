@@ -26,6 +26,7 @@ import {
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 import { transcribeAudioFile, WebSpeechRecognizer } from '@/services/voice-service';
+import { useNetworkConnectivity } from '@/services/network-service';
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
@@ -40,6 +41,7 @@ export default function AskAIScreen() {
   const [selectedTone, setSelectedTone] = useState<ToneOption>('Simple');
   const [selectedOutput, setSelectedOutput] = useState<OutputOption>('Steps');
   const [isOptionsExpanded, setIsOptionsExpanded] = useState(true);
+  const [isInternetSearch, setIsInternetSearch] = useState(false);
 
   // Audio recorder for native Android / mobile
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -56,6 +58,17 @@ export default function AskAIScreen() {
 
   // Soundwave animation mock for voice modal
   const waveAnim = useRef(new Animated.Value(1)).current;
+
+  // Real-time network connectivity hook
+  const { isOnline, isAirplaneMode, isVerifying, verifyConnection } = useNetworkConnectivity();
+
+  // If device loses connectivity while Web Search was on, safely turn it off
+  useEffect(() => {
+    if (!isOnline && isInternetSearch) {
+      setIsInternetSearch(false);
+      showToast('Device went offline. Live Web Search turned off.');
+    }
+  }, [isOnline, isInternetSearch]);
 
   useEffect(() => {
     if (params.initialPrompt) {
@@ -321,6 +334,12 @@ export default function AskAIScreen() {
       return;
     }
 
+    if (!isOnline) {
+      showToast('You are offline. Connect to the internet to get AI solutions.');
+      setIsOfflineModalVisible(true);
+      return;
+    }
+
     // Navigate to Figma Loading Screen which calls backend API and transitions to Result Screen
     router.push({
       pathname: '/loading',
@@ -330,6 +349,7 @@ export default function AskAIScreen() {
         format: selectedOutput,
         category: params.initialCategory || 'General Fix',
         attachedImage: attachedImage || undefined,
+        useInternet: isInternetSearch ? 'true' : 'false',
       },
     });
   };
@@ -354,15 +374,33 @@ export default function AskAIScreen() {
             </View>
 
             <View style={styles.headerRightActions}>
-              {/* Trigger for demonstrating Offline Modal state */}
+              {/* Network Connectivity Status Indicator Button */}
               <Pressable
-                onPress={() => setIsOfflineModalVisible(true)}
-                style={styles.offlineDemoButton}
+                onPress={() => {
+                  if (isOnline) {
+                    showToast('Internet Connected — Device is online');
+                  } else {
+                    setIsOfflineModalVisible(true);
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.networkStatusButton,
+                  !isOnline && styles.networkStatusButtonOffline,
+                  pressed && styles.pressed,
+                ]}
                 hitSlop={6}
                 accessibilityRole="button"
-                accessibilityLabel="Simulate network offline state"
+                accessibilityLabel={
+                  isOnline
+                    ? 'Internet status: Online'
+                    : "Internet status: Offline. Tap to reconnect"
+                }
               >
-                <Ionicons name="cloud-offline-outline" size={20} color={FigmaColors.textMuted} />
+                <Ionicons
+                  name={isOnline ? 'cloud-done-outline' : 'cloud-offline-outline'}
+                  size={20}
+                  color={isOnline ? FigmaColors.primary : FigmaColors.destructive}
+                />
               </Pressable>
 
               <Pressable
@@ -417,7 +455,7 @@ export default function AskAIScreen() {
             {/* Separator */}
             <View style={styles.divider} />
 
-            {/* Action Row: Mic & Camera */}
+            {/* Action Row: Mic & Camera & Web Search & Clear */}
             <View style={styles.inputActionsRow}>
               <Pressable
                 onPress={handleOpenVoice}
@@ -425,7 +463,7 @@ export default function AskAIScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Speak problem"
               >
-                <Ionicons name="mic-outline" size={24} color={FigmaColors.primary} />
+                <Ionicons name="mic-outline" size={22} color={FigmaColors.primary} />
               </Pressable>
 
               <Pressable
@@ -440,15 +478,60 @@ export default function AskAIScreen() {
               >
                 <Ionicons
                   name={attachedImage ? 'camera' : 'camera-outline'}
-                  size={24}
+                  size={22}
                   color={attachedImage ? FigmaColors.primary : FigmaColors.textSecondary}
                 />
+              </Pressable>
+
+              {/* Web / Internet Search Toggle */}
+              <Pressable
+                onPress={() => {
+                  if (!isOnline) {
+                    showToast('You are currently offline. Connect to the internet to enable Web Search.');
+                    setIsOfflineModalVisible(true);
+                    return;
+                  }
+                  const nextState = !isInternetSearch;
+                  setIsInternetSearch(nextState);
+                  showToast(
+                    nextState
+                      ? 'Live Web Search enabled (Tavily)'
+                      : 'Live Web Search disabled (Standard AI)'
+                  );
+                }}
+                style={({ pressed }) => [
+                  styles.webSearchButton,
+                  isInternetSearch && styles.webSearchButtonActive,
+                  !isOnline && styles.webSearchButtonOffline,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Toggle Internet Search"
+              >
+                <Ionicons
+                  name={isInternetSearch ? 'globe' : 'globe-outline'}
+                  size={16}
+                  color={!isOnline ? FigmaColors.textMuted : isInternetSearch ? '#FFFFFF' : FigmaColors.primary}
+                  style={{ marginRight: 5 }}
+                />
+                <Text
+                  style={[
+                    styles.webSearchButtonText,
+                    isInternetSearch && styles.webSearchButtonTextActive,
+                    !isOnline && styles.webSearchButtonTextOffline,
+                  ]}
+                >
+                  {isInternetSearch ? 'Web Search ON' : 'Web Search'}
+                </Text>
               </Pressable>
 
               {prompt.length > 0 && (
                 <Pressable
                   onPress={() => setPrompt('')}
                   style={({ pressed }) => [styles.clearPromptButton, pressed && styles.pressed]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear input prompt"
                 >
                   <Text style={styles.clearPromptText}>Clear</Text>
                 </Pressable>
@@ -779,13 +862,32 @@ export default function AskAIScreen() {
             </View>
 
             <Pressable
-              onPress={() => {
-                setIsOfflineModalVisible(false);
-                showToast('Connection verified successfully');
+              onPress={async () => {
+                showToast('Verifying connection...');
+                const result = await verifyConnection();
+                if (result.isOnline) {
+                  setIsOfflineModalVisible(false);
+                  showToast('Connection verified successfully');
+                } else {
+                  showToast(
+                    result.isAirplaneMode
+                      ? 'Airplane mode is on. Turn off airplane mode and try again.'
+                      : 'Still offline. Please check your Wi-Fi or mobile data.'
+                  );
+                }
               }}
-              style={({ pressed }) => [styles.retryConnectionButton, pressed && styles.pressed]}
+              disabled={isVerifying}
+              style={({ pressed }) => [
+                styles.retryConnectionButton,
+                isVerifying && { opacity: 0.7 },
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Retry Connection"
             >
-              <Text style={styles.retryConnectionText}>Retry Connection</Text>
+              <Text style={styles.retryConnectionText}>
+                {isVerifying ? 'Checking Connection...' : 'Retry Connection'}
+              </Text>
             </Pressable>
           </View>
         </View>
@@ -846,12 +948,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  offlineDemoButton: {
+  networkStatusButton: {
     padding: 8,
     borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#E6F4F2',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#B2DFDB',
+  },
+  networkStatusButtonOffline: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
   },
   historyButton: {
     padding: 8,
@@ -919,13 +1025,15 @@ const styles = StyleSheet.create({
   inputActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    flexWrap: 'wrap',
+    rowGap: 8,
+    columnGap: 8,
     marginBottom: 16,
   },
   actionIconButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     backgroundColor: '#F3F8F8',
     alignItems: 'center',
     justifyContent: 'center',
@@ -936,12 +1044,46 @@ const styles = StyleSheet.create({
     borderColor: FigmaColors.primary,
     backgroundColor: '#E0F2F1',
   },
+  webSearchButton: {
+    height: 40,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: '#F3F8F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderColor: '#E2EBEA',
+  },
+  webSearchButtonActive: {
+    backgroundColor: FigmaColors.primary,
+    borderColor: FigmaColors.primaryDark,
+    ...Shadows.card,
+  },
+  webSearchButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: FigmaColors.primary,
+  },
+  webSearchButtonTextActive: {
+    color: '#FFFFFF',
+  },
+  webSearchButtonOffline: {
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+    opacity: 0.85,
+  },
+  webSearchButtonTextOffline: {
+    color: FigmaColors.textMuted,
+  },
   clearPromptButton: {
     marginLeft: 'auto',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 12,
+    height: 34,
+    paddingHorizontal: 10,
+    borderRadius: 10,
     backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   clearPromptText: {
     fontSize: 12,
