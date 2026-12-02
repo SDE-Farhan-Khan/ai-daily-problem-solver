@@ -10,7 +10,7 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
@@ -26,6 +26,8 @@ import { SolutionResponse } from '@/services/solution-service';
 
 export default function SaveScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const bottomClearance = BottomTabInset + Math.max(insets.bottom, 12) + 20;
   const [savedGuides, setSavedGuides] = useState<SavedSolutionItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [itemToDelete, setItemToDelete] = useState<SavedSolutionItem | null>(null);
@@ -90,15 +92,34 @@ export default function SaveScreen() {
     }
   };
 
+  const handleGoBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Save List</Text>
+        <Pressable
+          onPress={handleGoBack}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={6}
+        >
+          <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
+        </Pressable>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          Save List
+        </Text>
       </View>
 
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomClearance }]}
         showsVerticalScrollIndicator={false}
       >
         <Text style={styles.headerSubtext}>
@@ -271,12 +292,36 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 4,
+    paddingBottom: 6,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.08,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 2,
+      },
+    }),
   },
   headerTitle: {
-    fontSize: 28,
+    flex: 1,
+    fontSize: 26,
     fontWeight: '800',
     color: FigmaColors.text,
     letterSpacing: -0.4,

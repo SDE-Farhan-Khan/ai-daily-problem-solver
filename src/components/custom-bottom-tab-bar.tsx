@@ -1,5 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Pressable, Platform, Image, Keyboard } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  Platform,
+  Image,
+  Keyboard,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,8 +33,14 @@ export interface CustomBottomTabBarProps {
   };
 }
 
-export default function CustomBottomTabBar({ currentTab, state, navigateToTab }: CustomBottomTabBarProps) {
+export default function CustomBottomTabBar({
+  currentTab,
+  state,
+  navigateToTab,
+  insets,
+}: CustomBottomTabBarProps) {
   const safeAreaInsets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const router = useRouter();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
 
@@ -46,16 +61,42 @@ export default function CustomBottomTabBar({ currentTab, state, navigateToTab }:
     return null;
   }
 
-  const currentRouteName = currentTab || (state ? state.routes[state.index]?.name : 'index') || 'index';
+  const currentRouteName =
+    currentTab || (state ? state.routes[state.index]?.name : 'index') || 'index';
+
+  // Apply safe-area bottom inset directly inside the white bar container so the background
+  // extends seamlessly down to the bottom edge (eliminating any disconnected gap behind
+  // Android gesture navigation or three-button system navigation, without double-insets).
+  const effectiveBottomInset =
+    typeof insets?.bottom === 'number' ? insets.bottom : safeAreaInsets.bottom;
+  const barBottomPadding = Math.max(effectiveBottomInset, 6);
+  const horizontalPadding = windowWidth <= 340 ? 12 : 20;
 
   // Tabs visible on the bottom bar
   const visibleTabs = [
-    { name: 'index', label: 'Home', icon: 'home-outline' as const, activeIcon: 'home' as const, path: '/' },
-    { name: 'ask-ai', label: 'ASK AI', isCenter: true, path: '/ask-ai' },
-    { name: 'save', label: 'Save', icon: 'bookmark-outline' as const, activeIcon: 'bookmark' as const, path: '/save' },
+    {
+      name: 'index',
+      label: 'Home',
+      icon: 'home-outline' as const,
+      activeIcon: 'home' as const,
+      path: '/',
+    },
+    {
+      name: 'ask-ai',
+      label: 'Ask AI',
+      isCenter: true,
+      path: '/ask-ai',
+    },
+    {
+      name: 'save',
+      label: 'Save',
+      icon: 'bookmark-outline' as const,
+      activeIcon: 'bookmark' as const,
+      path: '/save',
+    },
   ];
 
-  const handleTabPress = (tabItem: typeof visibleTabs[0], isFocused: boolean) => {
+  const handleTabPress = (tabItem: (typeof visibleTabs)[0], isFocused: boolean) => {
     if (isFocused) return;
 
     if (navigateToTab && state) {
@@ -74,8 +115,16 @@ export default function CustomBottomTabBar({ currentTab, state, navigateToTab }:
   };
 
   return (
-    <View style={[styles.wrapper, { paddingBottom: Math.max(safeAreaInsets.bottom, 12) }]}>
-      <View style={styles.barContainer}>
+    <View style={styles.wrapper} pointerEvents="box-none">
+      <View
+        style={[
+          styles.barContainer,
+          {
+            paddingHorizontal: horizontalPadding,
+            paddingBottom: barBottomPadding,
+          },
+        ]}
+      >
         {visibleTabs.map((tab) => {
           const isFocused = tab.name === currentRouteName;
 
@@ -94,7 +143,12 @@ export default function CustomBottomTabBar({ currentTab, state, navigateToTab }:
                   accessibilityLabel="Ask AI"
                   focusable={false}
                 >
-                  <View style={[styles.centerInnerCircle, isFocused && styles.centerInnerCircleActive]}>
+                  <View
+                    style={[
+                      styles.centerInnerCircle,
+                      isFocused && styles.centerInnerCircleActive,
+                    ]}
+                  >
                     <Image
                       source={require('@/assets/branding/ask-ai-glyph.png')}
                       style={[styles.centerIcon, isFocused && styles.centerIconActive]}
@@ -102,7 +156,10 @@ export default function CustomBottomTabBar({ currentTab, state, navigateToTab }:
                     />
                   </View>
                 </Pressable>
-                <Text style={[styles.tabLabel, isFocused && styles.activeTabLabel]}>
+                <Text
+                  style={[styles.tabLabel, isFocused && styles.activeTabLabel]}
+                  numberOfLines={1}
+                >
                   {tab.label}
                 </Text>
               </View>
@@ -113,23 +170,25 @@ export default function CustomBottomTabBar({ currentTab, state, navigateToTab }:
             <Pressable
               key={tab.name}
               onPress={() => handleTabPress(tab, isFocused)}
-              style={({ pressed }) => [
-                styles.tabItem,
-                pressed && styles.pressed,
-              ]}
+              style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityState={isFocused ? { selected: true } : {}}
               accessibilityLabel={tab.label}
               focusable={false}
             >
-              <View style={[styles.iconContainer, isFocused && styles.activeIconContainer]}>
+              <View
+                style={[styles.iconContainer, isFocused && styles.activeIconContainer]}
+              >
                 <Ionicons
                   name={(isFocused ? tab.activeIcon : tab.icon) as any}
-                  size={24}
-                  color={isFocused ? FigmaColors.text : FigmaColors.textMuted}
+                  size={22}
+                  color={isFocused ? FigmaColors.primary : FigmaColors.textMuted}
                 />
               </View>
-              <Text style={[styles.tabLabel, isFocused && styles.activeTabLabel]}>
+              <Text
+                style={[styles.tabLabel, isFocused && styles.activeTabLabel]}
+                numberOfLines={1}
+              >
                 {tab.label}
               </Text>
             </Pressable>
@@ -147,29 +206,27 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: 'transparent',
-    alignItems: 'center',
   },
   barContainer: {
     flexDirection: 'row',
     width: '100%',
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     paddingTop: 8,
-    paddingHorizontal: 24,
     justifyContent: 'space-between',
     alignItems: 'flex-end',
     ...Platform.select({
       ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: -4 },
-        shadowOpacity: 0.08,
-        shadowRadius: 12,
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: -3 },
+        shadowOpacity: 0.07,
+        shadowRadius: 10,
       },
       android: {
-        elevation: 12,
+        elevation: 10,
         borderTopWidth: 1,
-        borderColor: '#E2E8F0',
+        borderColor: '#E2EBEA',
       },
     }),
   },
@@ -177,56 +234,45 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingBottom: 6,
+    paddingBottom: 4,
   },
   iconContainer: {
     width: 44,
-    height: 44,
-    borderRadius: 22,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   activeIconContainer: {
-    backgroundColor: '#EDF5F5',
-    borderWidth: 1.5,
-    borderColor: '#D4E8E6',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#00B1A0',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.15,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 2,
-      },
-    }),
+    backgroundColor: '#E6F5F3',
+    borderWidth: 1,
+    borderColor: '#CBEAE6',
   },
   centerTabContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingBottom: 6,
+    paddingBottom: 4,
   },
   centerButton: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    marginTop: -28,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    marginTop: -24,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 3,
-    borderColor: '#E4EDED',
+    borderWidth: 2.5,
+    borderColor: '#DCE9E8',
     ...Platform.select({
       ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.15,
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.14,
         shadowRadius: 8,
       },
       android: {
-        elevation: 8,
+        elevation: 7,
       },
     }),
   },
@@ -236,18 +282,18 @@ const styles = StyleSheet.create({
       ios: {
         shadowColor: FigmaColors.primary,
         shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.35,
+        shadowOpacity: 0.3,
         shadowRadius: 8,
       },
       android: {
-        elevation: 10,
+        elevation: 9,
       },
     }),
   },
   centerInnerCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#F3F8F8',
     alignItems: 'center',
     justifyContent: 'center',
@@ -256,24 +302,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#E0F2F1',
   },
   centerIcon: {
-    width: 28,
-    height: 28,
-    tintColor: FigmaColors.textSecondary,
+    width: 24,
+    height: 24,
+    tintColor: FigmaColors.textMuted,
   },
   centerIconActive: {
     tintColor: FigmaColors.primary,
   },
   tabLabel: {
     fontSize: 11,
+    lineHeight: 14,
     fontWeight: '500',
     color: FigmaColors.textMuted,
-    marginTop: 2,
+    marginTop: 3,
   },
   activeTabLabel: {
-    color: FigmaColors.text,
+    color: FigmaColors.primary,
     fontWeight: '700',
   },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.82,
   },
 });

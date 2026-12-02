@@ -1,184 +1,258 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   Pressable,
-  Switch,
   Platform,
   Modal,
   Image,
+  Share,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import { FigmaColors, Shadows } from '@/constants/theme';
 import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactWidth = windowWidth <= 340;
+
   const [isHapticsEnabled, setIsHapticsEnabled] = useState(true);
   const [isAboutModalVisible, setIsAboutModalVisible] = useState(false);
   const [isPurchaseModalVisible, setIsPurchaseModalVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = (msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2500);
+    toastTimerRef.current = setTimeout(() => setToastMessage(null), 2500);
   };
 
-  const handleShareApp = () => {
-    showToast('Share link copied to clipboard');
+  const handleGoBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
   };
 
-  const handleReportProblem = () => {
-    showToast('Feedback submitted to support');
+  const handleToggleHaptics = () => {
+    const next = !isHapticsEnabled;
+    setIsHapticsEnabled(next);
+    showToast(next ? 'Haptic Feedback enabled' : 'Haptic Feedback disabled');
+  };
+
+  const handleTellAFriend = async () => {
+    if (Platform.OS === 'web') {
+      showToast('Tell a Friend sharing is coming soon.');
+      return;
+    }
+    try {
+      await Share.share({
+        message: 'Check out AI Daily Problem Solver — instant step-by-step AI solutions for everyday tasks!',
+      });
+    } catch {
+      showToast('Unable to open share dialog right now.');
+    }
+  };
+
+  const handleComingSoon = (featureName: string) => {
+    showToast(`${featureName} is coming soon.`);
   };
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      {/* Header */}
-      <View style={styles.header}>
+      {/* Header matching Figma "Setting" typography with accessible Back navigation */}
+      <View style={[styles.header, isCompactWidth && styles.headerCompact]}>
         <Pressable
-          onPress={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
-              router.navigate('/');
-            }
-          }}
+          onPress={handleGoBack}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel="Back"
+          accessibilityLabel="Go back"
+          hitSlop={6}
         >
-          <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
+          <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
         </Pressable>
-        <Text style={styles.headerTitle}>Setting</Text>
-        <View style={{ width: 40 }} />
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          Setting
+        </Text>
       </View>
 
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          {
+            paddingHorizontal: isCompactWidth ? 16 : 20,
+            paddingBottom: Math.max(insets.bottom, 20) + 24,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
+        {/* Upgrade to Pro Gradient Banner Card (Figma Reference) */}
+        <Pressable
+          onPress={() => setIsPurchaseModalVisible(true)}
+          style={({ pressed }) => [
+            styles.upgradeBannerCard,
+            isCompactWidth && styles.upgradeBannerCardCompact,
+            pressed && styles.pressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Upgrade to Pro, Unlock all features"
+        >
+          <View style={styles.upgradeBannerTextGroup}>
+            <Text style={styles.upgradeBannerTitle} numberOfLines={1}>
+              Upgrade to Pro
+            </Text>
+            <Text style={styles.upgradeBannerSubtitle} numberOfLines={1}>
+              Unlock all features
+            </Text>
+          </View>
+
+          <Pressable
+            onPress={() => setIsPurchaseModalVisible(true)}
+            style={({ pressed }) => [
+              styles.upgradeButton,
+              isCompactWidth && styles.upgradeButtonCompact,
+              pressed && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Upgrade"
+          >
+            <Text style={styles.upgradeButtonText}>Upgrade</Text>
+          </Pressable>
+        </Pressable>
+
         {/* Section: App Preferences */}
         <Text style={styles.sectionHeader}>App Preferences</Text>
 
-        <View style={styles.preferenceCard}>
-          {/* Row 1: Purchase Options */}
+        {/* Group 1: Haptic Feedback + Tell a Friend */}
+        <View style={styles.preferenceGroupCard}>
+          {/* Row 1: Haptic Feedback */}
           <Pressable
-            onPress={() => setIsPurchaseModalVisible(true)}
+            onPress={handleToggleHaptics}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Purchase Options"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: isHapticsEnabled }}
+            accessibilityLabel={`Haptic Feedback, ${isHapticsEnabled ? 'On' : 'Off'}`}
           >
             <View style={styles.prefLeft}>
-              <View style={[styles.prefIconWrapper, styles.prefIconWrapperPro]}>
-                <Ionicons name="sparkles" size={20} color={FigmaColors.primary} />
+              <View style={styles.prefIconCircle}>
+                <Ionicons name="chatbox-ellipses-outline" size={20} color="#17A697" />
               </View>
-              <View>
-                <Text style={styles.prefLabel}>Purchase Options</Text>
-                <Text style={styles.prefSubLabel}>View premium plans and benefits</Text>
-              </View>
+              <Text style={styles.prefLabel} numberOfLines={1}>
+                Haptic Feedback
+              </Text>
             </View>
-            <View style={styles.proRowRight}>
-              <View style={styles.proBadge}>
-                <Text style={styles.proBadgeText}>PRO</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            <View style={styles.prefRight}>
+              <Text
+                style={[
+                  styles.hapticStatusText,
+                  isHapticsEnabled && styles.hapticStatusTextActive,
+                ]}
+              >
+                {isHapticsEnabled ? 'On' : 'Off'}
+              </Text>
+              <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
             </View>
           </Pressable>
 
           <View style={styles.rowDivider} />
 
-          {/* Row 2: Haptic Feedback */}
-          <View style={styles.prefRow}>
-            <View style={styles.prefLeft}>
-              <View style={styles.prefIconWrapper}>
-                <Ionicons name="phone-portrait-outline" size={20} color={FigmaColors.primary} />
-              </View>
-              <Text style={styles.prefLabel}>Haptic Feedback</Text>
-            </View>
-            <Switch
-              value={isHapticsEnabled}
-              onValueChange={setIsHapticsEnabled}
-              trackColor={{ false: '#D1E1DF', true: FigmaColors.primary }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-
-          <View style={styles.rowDivider} />
-
-          {/* Row 3: Tell a Friend */}
+          {/* Row 2: Tell a Friend */}
           <Pressable
-            onPress={handleShareApp}
+            onPress={handleTellAFriend}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Tell a Friend"
           >
             <View style={styles.prefLeft}>
-              <View style={styles.prefIconWrapper}>
-                <Ionicons name="share-social-outline" size={20} color={FigmaColors.primary} />
+              <View style={styles.prefIconCircle}>
+                <Ionicons name="share-social-outline" size={20} color="#17A697" />
               </View>
-              <Text style={styles.prefLabel}>Tell a Friend</Text>
+              <Text style={styles.prefLabel} numberOfLines={1}>
+                Tell a Friend
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
           </Pressable>
+        </View>
 
-          <View style={styles.rowDivider} />
-
-          {/* Row 3: Report a Problem */}
+        {/* Group 2: Report a Problem (Standalone White Card per Figma) */}
+        <View style={styles.preferenceGroupCard}>
           <Pressable
-            onPress={handleReportProblem}
+            onPress={() => handleComingSoon('Report a Problem')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Report a Problem"
           >
             <View style={styles.prefLeft}>
-              <View style={styles.prefIconWrapper}>
-                <Ionicons name="alert-circle-outline" size={20} color={FigmaColors.primary} />
+              <View style={styles.prefIconCircle}>
+                <Ionicons name="warning-outline" size={20} color="#17A697" />
               </View>
-              <Text style={styles.prefLabel}>Report a Problem</Text>
+              <Text style={styles.prefLabel} numberOfLines={1}>
+                Report a Problem
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
           </Pressable>
+        </View>
 
-          <View style={styles.rowDivider} />
-
+        {/* Group 3: Terms of Service + Privacy Policy + About App */}
+        <View style={styles.preferenceGroupCard}>
           {/* Row 4: Terms of Service */}
           <Pressable
-            onPress={() => showToast('Opening Terms of Service...')}
+            onPress={() => handleComingSoon('Terms of Service')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Terms of Service"
           >
             <View style={styles.prefLeft}>
-              <View style={styles.prefIconWrapper}>
-                <Ionicons name="document-text-outline" size={20} color={FigmaColors.primary} />
+              <View style={styles.prefIconCircle}>
+                <Ionicons name="document-text-outline" size={20} color="#17A697" />
               </View>
-              <Text style={styles.prefLabel}>Terms of Service</Text>
+              <Text style={styles.prefLabel} numberOfLines={1}>
+                Terms of Service
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
           </Pressable>
 
           <View style={styles.rowDivider} />
 
           {/* Row 5: Privacy Policy */}
           <Pressable
-            onPress={() => showToast('Opening Privacy Policy...')}
+            onPress={() => handleComingSoon('Privacy Policy')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Privacy Policy"
           >
             <View style={styles.prefLeft}>
-              <View style={styles.prefIconWrapper}>
-                <Ionicons name="shield-checkmark-outline" size={20} color={FigmaColors.primary} />
+              <View style={styles.prefIconCircle}>
+                <Ionicons name="shield-checkmark-outline" size={20} color="#17A697" />
               </View>
-              <Text style={styles.prefLabel}>Privacy Policy</Text>
+              <Text style={styles.prefLabel} numberOfLines={1}>
+                Privacy Policy
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
           </Pressable>
 
           <View style={styles.rowDivider} />
@@ -191,16 +265,16 @@ export default function SettingsScreen() {
             accessibilityLabel="About App"
           >
             <View style={styles.prefLeft}>
-              <View style={styles.prefIconWrapper}>
-                <Ionicons name="information-circle-outline" size={20} color={FigmaColors.primary} />
+              <View style={styles.prefIconCircle}>
+                <Ionicons name="information-circle-outline" size={20} color="#17A697" />
               </View>
-              <Text style={styles.prefLabel}>About App</Text>
+              <Text style={styles.prefLabel} numberOfLines={1}>
+                About App
+              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
           </Pressable>
         </View>
-
-        <Text style={styles.appVersionFooter}>AI Daily Problem Solver • v1.0.0 Free Edition</Text>
       </ScrollView>
 
       {/* Modal: About App Screen */}
@@ -218,10 +292,10 @@ export default function SettingsScreen() {
               accessibilityRole="button"
               accessibilityLabel="Back"
             >
-              <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
+              <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
             </Pressable>
-            <Text style={styles.headerTitle}>About App</Text>
-            <View style={{ width: 40 }} />
+            <Text style={styles.aboutModalHeaderTitle}>About App</Text>
+            <View style={{ width: 38 }} />
           </View>
 
           <ScrollView contentContainerStyle={styles.aboutModalContent} showsVerticalScrollIndicator={false}>
@@ -238,13 +312,13 @@ export default function SettingsScreen() {
 
             <View style={styles.aboutParagraphCard}>
               <Text style={styles.aboutParagraph}>
-                Meet AI Daily Problem Solver — your pocket helper for everyday tasks at home and work. Just tell it what's wrong (or speak it), add a photo if you like, and get a clear, step-by-step plan in seconds. ⚡
+                Meet AI Daily Problem Solver — your pocket helper for everyday tasks at home and work. Just tell it what&apos;s wrong (or speak it), add a photo if you like, and get a clear, step-by-step plan in seconds.
               </Text>
               <Text style={styles.aboutParagraph}>
                 It quickly understands your situation, spots the most likely cause, and turns that into simple actions you can follow without guessing. No jargon, no fluff — just the next best step.
               </Text>
               <Text style={styles.aboutParagraph}>
-                You'll see exactly what you need before you start — tools, materials, time, difficulty, and rough cost. That means fewer store runs and fewer surprises.
+                You&apos;ll see exactly what you need before you start — tools, materials, time, difficulty, and rough cost. That means fewer store runs and fewer surprises.
               </Text>
               <Text style={styles.aboutParagraph}>
                 Your privacy matters. Prompts are handled securely, and we never sell your personal data.
@@ -254,7 +328,7 @@ export default function SettingsScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Purchase Options Bottom Sheet */}
+      {/* Purchase Options Bottom Sheet (Shared Component) */}
       <PurchaseOptionsBottomSheet
         visible={isPurchaseModalVisible}
         onClose={() => setIsPurchaseModalVisible(false)}
@@ -262,7 +336,7 @@ export default function SettingsScreen() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <View style={styles.toastContainer}>
+        <View style={[styles.toastContainer, { bottom: Math.max(insets.bottom, 20) + 20 }]}>
           <Text style={styles.toastText}>{toastMessage}</Text>
         </View>
       )}
@@ -278,17 +352,22 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
+  headerCompact: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -302,91 +381,150 @@ const styles = StyleSheet.create({
     }),
   },
   headerTitle: {
-    fontSize: 22,
+    flex: 1,
+    fontSize: 26,
     fontWeight: '800',
     color: FigmaColors.text,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   container: {
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: BottomTabInset + 40,
+    paddingTop: 8,
   },
-  sectionHeader: {
-    fontSize: 16,
+  upgradeBannerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#00A896',
+    backgroundImage: 'linear-gradient(90deg, #00B1A0 0%, #098F82 48%, #043C37 100%)',
+    borderRadius: 16,
+    paddingVertical: 18,
+    paddingHorizontal: 18,
+    marginBottom: 22,
+    overflow: 'hidden',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#043C37',
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.18,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 4,
+      },
+    }),
+  },
+  upgradeBannerCardCompact: {
+    paddingVertical: 15,
+    paddingHorizontal: 14,
+  },
+  upgradeBannerTextGroup: {
+    flex: 1,
+    marginRight: 12,
+    minWidth: 0,
+  },
+  upgradeBannerTitle: {
+    fontSize: 18,
     fontWeight: '700',
-    color: FigmaColors.text,
-    marginBottom: 12,
-    paddingHorizontal: 4,
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
   },
-  preferenceCard: {
+  upgradeBannerSubtitle: {
+    fontSize: 12.5,
+    fontWeight: '400',
+    color: 'rgba(255, 255, 255, 0.86)',
+    marginTop: 2,
+  },
+  upgradeButton: {
     backgroundColor: '#FFFFFF',
     borderRadius: 24,
+    paddingVertical: 10,
+    paddingHorizontal: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  upgradeButtonCompact: {
     paddingVertical: 8,
     paddingHorizontal: 16,
-    ...Shadows.card,
+  },
+  upgradeButtonText: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#4BBAB0',
+  },
+  sectionHeader: {
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: '#2D3333',
+    marginBottom: 12,
+    paddingHorizontal: 2,
+  },
+  preferenceGroupCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    paddingVertical: 4,
+    paddingHorizontal: 16,
+    marginBottom: 14,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 2,
+      },
+    }),
   },
   prefRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 14,
+    paddingVertical: 13,
   },
   prefLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+    flex: 1,
+    minWidth: 0,
   },
-  prefIconWrapper: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: '#F3F8F8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  prefIconWrapperPro: {
-    backgroundColor: '#E6F4F1',
-  },
-  prefLabel: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: FigmaColors.text,
-  },
-  prefSubLabel: {
-    fontSize: 12,
-    color: FigmaColors.textSecondary,
-    marginTop: 2,
-  },
-  proRowRight: {
+  prefRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    flexShrink: 0,
   },
-  proBadge: {
-    backgroundColor: FigmaColors.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
+  prefIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#D6F1EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
-  proBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.5,
+  prefLabel: {
+    fontSize: 14.5,
+    fontWeight: '500',
+    color: '#5B6262',
+    flexShrink: 1,
+  },
+  hapticStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: FigmaColors.textMuted,
+  },
+  hapticStatusTextActive: {
+    color: FigmaColors.primary,
   },
   rowDivider: {
     height: 1,
-    backgroundColor: '#F0F4F4',
-  },
-  appVersionFooter: {
-    fontSize: 12,
-    color: FigmaColors.textMuted,
-    textAlign: 'center',
-    marginTop: 28,
+    backgroundColor: '#EDF2F2',
   },
   aboutModalSafeArea: {
     flex: 1,
@@ -398,6 +536,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 12,
+  },
+  aboutModalHeaderTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: FigmaColors.text,
   },
   aboutModalContent: {
     paddingHorizontal: 24,
@@ -449,7 +592,6 @@ const styles = StyleSheet.create({
   },
   toastContainer: {
     position: 'absolute',
-    bottom: BottomTabInset + 40,
     alignSelf: 'center',
     backgroundColor: '#1E293B',
     paddingVertical: 10,
@@ -463,6 +605,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   pressed: {
-    opacity: 0.8,
+    opacity: 0.82,
   },
 });
