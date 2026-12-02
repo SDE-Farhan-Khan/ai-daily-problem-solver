@@ -15,7 +15,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import { requestSolution, ResponseLevel, OutputFormat } from '@/services/solution-service';
-import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
+import { getLatestImageUri, setLatestSolution, setLatestImageUri } from '@/services/solution-store';
 import { saveConversation } from '@/services/history-service';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
@@ -54,13 +54,14 @@ export default function LoadingScreen() {
     responseLevel?: ResponseLevel;
     format?: OutputFormat;
     attachedImage?: string;
+    hasAttachedImage?: string;
     useInternet?: string;
     preview?: string;
   }>();
 
   const isPreview = params.preview === 'true';
   const isWebSearch = params.useInternet === 'true';
-  const hasImage = Boolean(params.attachedImage);
+  const hasImage = params.hasAttachedImage === 'true' || Boolean(params.attachedImage);
   const activeStatusSteps = isWebSearch
     ? STATUS_STEPS_WEB
     : hasImage
@@ -134,6 +135,10 @@ export default function LoadingScreen() {
 
     const minDisplayTime = new Promise((resolve) => setTimeout(resolve, 1000));
     const questionText = params.prompt || 'My Dishwasher leaves white spots on all my dishes and glasses.';
+    const attachedImageUri =
+      params.hasAttachedImage === 'true' || Boolean(params.attachedImage)
+        ? getLatestImageUri() || params.attachedImage || undefined
+        : undefined;
 
     try {
       // Execute request with minimum display timer for smooth animation
@@ -143,17 +148,15 @@ export default function LoadingScreen() {
           responseLevel: params.responseLevel || 'Simple',
           category: params.category || 'Fix Household Problems',
           outputFormat: params.format || 'Steps',
-          attachedImage: params.attachedImage,
+          attachedImage: attachedImageUri,
           useInternet: isWebSearch,
         }),
         minDisplayTime,
       ]);
 
-      // Cache the result in memory store for the result screen
+      // Preserve pristine local image URI alongside the generated solution
       setLatestSolution(apiResult);
-      if (!params.attachedImage) {
-        setLatestImageUri(null);
-      }
+      setLatestImageUri(apiResult.attachedImageUri || attachedImageUri || null);
 
       // Automatically save question and solution to Firestore conversation history
       try {
@@ -165,14 +168,13 @@ export default function LoadingScreen() {
       stopAnimation();
       setIsLoading(false);
 
-      // Transition to Result Screen
+      // Transition to Result Screen without mangling file:// URIs in query params
       router.replace({
         pathname: '/result',
         params: {
           prompt: apiResult.originalQuestion,
           category: apiResult.category || params.category || 'Household',
           solutionId: apiResult.requestId,
-          attachedImage: params.attachedImage || undefined,
         },
       });
     } catch (err: any) {
@@ -186,6 +188,7 @@ export default function LoadingScreen() {
     isPreview,
     isWebSearch,
     params.attachedImage,
+    params.hasAttachedImage,
     params.category,
     params.format,
     params.prompt,

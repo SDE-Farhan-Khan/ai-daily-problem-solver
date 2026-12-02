@@ -9,6 +9,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   setDoc,
   deleteDoc,
@@ -180,6 +181,50 @@ export async function getConversations(limitCount = 50): Promise<ConversationHis
   } catch (error: any) {
     console.warn('[HistoryService] Failed to fetch conversation history:', error?.message || error);
     return [];
+  }
+}
+
+/**
+ * Retrieves a single persisted conversation/saved solution from Firestore by ID.
+ * Used when reopening Result screen directly or after a reload without calling Gemini/Tavily.
+ */
+export async function getConversationById(
+  conversationId: string
+): Promise<SolutionResponse | null> {
+  try {
+    if (!conversationId || !conversationId.trim()) {
+      return null;
+    }
+    const uid = await ensureGuestAuthenticated();
+    if (!uid) {
+      return null;
+    }
+
+    const conversationRef = doc(db, 'users', uid, 'conversations', conversationId);
+    const docSnap = await getDoc(conversationRef);
+    if (!docSnap.exists()) {
+      return null;
+    }
+
+    const data = docSnap.data();
+    const persistedSolution = data.solution as SolutionResponse | undefined;
+    if (!persistedSolution) {
+      return null;
+    }
+
+    const restoredSteps = data.savedSteps || data.steps || persistedSolution.steps;
+    return {
+      ...persistedSolution,
+      requestId: persistedSolution.requestId || docSnap.id,
+      originalQuestion: persistedSolution.originalQuestion || data.query || data.question || '',
+      steps: restoredSteps,
+    };
+  } catch (error: any) {
+    console.warn(
+      `[HistoryService] Failed to fetch conversation ${conversationId}:`,
+      error?.message || error
+    );
+    return null;
   }
 }
 

@@ -183,7 +183,12 @@ export default function UpgradeScreen() {
                 accessibilityLabel={`${plan.label} plan ${plan.price}`}
               >
                 {plan.badge && (
-                  <View style={styles.saveBadge}>
+                  <View
+                    style={[
+                      styles.saveBadge,
+                      !isSelected && styles.saveBadgeUnselected,
+                    ]}
+                  >
                     <Text style={styles.saveBadgeText} numberOfLines={1}>
                       {plan.badge}
                     </Text>
@@ -306,10 +311,7 @@ export default function UpgradeScreen() {
           </Text>
         </Pressable>
 
-        {/* Preview-Only Disclosure */}
-        <Text style={styles.previewCaption}>{FOOTER_PREVIEW_TEXT}</Text>
-
-        {/* Informational Footer Labels (Non-Interactive per Figma Reference) */}
+        {/* Informational Footer Labels directly beneath CTA (matching Figma) */}
         <View style={styles.footerRow}>
           <Text style={styles.footerLabel} numberOfLines={1}>
             Auto Renewal
@@ -321,6 +323,9 @@ export default function UpgradeScreen() {
             Cancel Any Time
           </Text>
         </View>
+
+        {/* Subtle Preview-Only Disclosure */}
+        <Text style={styles.previewCaption}>{FOOTER_PREVIEW_TEXT}</Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -355,24 +360,23 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   logoCircle: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: FigmaColors.primary,
-    backgroundImage: 'linear-gradient(135deg, #00A5B8 0%, #00B1A0 55%, #16C2A7 100%)',
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: '#0FB2A2',
+    backgroundImage: 'linear-gradient(135deg, #17A7AF 0%, #08B5A2 55%, #1EC5AC 100%)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
-    ...Shadows.raisedButton,
   },
   logoImage: {
-    width: 56,
-    height: 56,
+    width: 64,
+    height: 64,
   },
   title: {
     fontSize: 23,
     fontWeight: '800',
-    color: FigmaColors.primary,
+    color: '#0FB2A2',
     letterSpacing: -0.3,
     textAlign: 'center',
   },
@@ -382,27 +386,27 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#6C7373',
+    color: '#6E7575',
     marginTop: 4,
     textAlign: 'center',
   },
   plansRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 9,
     marginBottom: 18,
   },
   plansRowCompact: {
-    gap: 8,
+    gap: 7,
   },
   planCard: {
     flex: 1,
-    minHeight: 128,
+    minHeight: 148,
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
-    paddingVertical: 16,
+    paddingVertical: 18,
     position: 'relative',
     overflow: 'hidden',
     ...Platform.select({
@@ -418,20 +422,20 @@ const styles = StyleSheet.create({
     }),
   },
   planCardCompact: {
-    minHeight: 114,
+    minHeight: 128,
     paddingHorizontal: 6,
   },
   planCardSelected: {
-    backgroundColor: FigmaColors.primary,
+    backgroundColor: '#00B1A0',
     ...Shadows.raisedButton,
   },
   saveBadge: {
     position: 'absolute',
-    top: 10,
+    top: 12,
     right: 0,
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 10,
-    borderBottomLeftRadius: 10,
+    borderTopLeftRadius: 11,
+    borderBottomLeftRadius: 11,
     paddingHorizontal: 8,
     paddingVertical: 3,
     ...Platform.select({
@@ -445,6 +449,9 @@ const styles = StyleSheet.create({
         elevation: 1,
       },
     }),
+  },
+  saveBadgeUnselected: {
+    backgroundColor: '#E6F5F3',
   },
   saveBadgeText: {
     fontSize: 9.5,
@@ -542,50 +549,49 @@ const styles = StyleSheet.create({
   },
   faqCard: {
     borderWidth: 1,
-    borderColor: '#C5D5D4',
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.32)',
-    marginBottom: 9,
+    borderColor: '#A8B9B8',
+    borderRadius: 8,
+    backgroundColor: 'transparent',
+    marginBottom: 8,
     overflow: 'hidden',
   },
   faqHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 11,
-    paddingHorizontal: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 11,
   },
   faqQuestionText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '600',
     color: '#2B3030',
     flex: 1,
     marginRight: 8,
-    lineHeight: 17,
+    lineHeight: 16,
   },
   faqQuestionTextCompact: {
-    fontSize: 12,
+    fontSize: 11.5,
   },
   faqChevron: {
     flexShrink: 0,
   },
   faqAnswerContainer: {
-    paddingHorizontal: 12,
-    paddingBottom: 12,
+    paddingHorizontal: 11,
+    paddingBottom: 11,
   },
   faqAnswerText: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 11.5,
+    lineHeight: 16.5,
     color: '#4F5757',
   },
   subscribeButton: {
-    minHeight: 50,
-    borderRadius: 26,
-    backgroundColor: FigmaColors.primary,
+    height: 48,
+    borderRadius: 18,
+    backgroundColor: '#0FA99A',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
-    paddingVertical: 12,
     marginBottom: 8,
     ...Shadows.raisedButton,
   },
@@ -597,25 +603,26 @@ const styles = StyleSheet.create({
   subscribeButtonTextCompact: {
     fontSize: 15.5,
   },
-  previewCaption: {
-    fontSize: 11,
-    fontWeight: '500',
-    color: '#737D7D',
-    textAlign: 'center',
-    marginBottom: 10,
-  },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
     gap: 8,
+    marginBottom: 8,
   },
   footerLabel: {
     fontSize: 11.5,
     fontWeight: '500',
     color: '#737D7D',
     flexShrink: 1,
+  },
+  previewCaption: {
+    fontSize: 10.5,
+    fontWeight: '500',
+    color: '#869090',
+    textAlign: 'center',
+    marginTop: 2,
   },
   pressed: {
     opacity: 0.84,

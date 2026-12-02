@@ -29,6 +29,7 @@ import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 import { transcribeAudioFile, WebSpeechRecognizer } from '@/services/voice-service';
 import { useNetworkConnectivity } from '@/services/network-service';
 import { setLatestImageUri } from '@/services/solution-store';
+import { persistAttachedImage } from '@/services/image-persistence-service';
 import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
@@ -142,7 +143,7 @@ export default function AskAIScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const photoUri = result.assets[0].uri;
+        const photoUri = await persistAttachedImage(result.assets[0].uri);
         setAttachedImage(photoUri);
         setLatestImageUri(photoUri);
         setIsPhotoModalVisible(false);
@@ -174,7 +175,7 @@ export default function AskAIScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        const photoUri = result.assets[0].uri;
+        const photoUri = await persistAttachedImage(result.assets[0].uri);
         setAttachedImage(photoUri);
         setLatestImageUri(photoUri);
         setIsPhotoModalVisible(false);
@@ -358,10 +359,10 @@ export default function AskAIScreen() {
       return;
     }
 
-    // Cache the pristine original image URI in solution-store before navigation
+    // Cache the pristine persistent image URI in solution-store before navigation
     setLatestImageUri(attachedImage || null);
 
-    // Navigate to Figma Loading Screen which calls backend API and transitions to Result Screen
+    // Pass boolean flag instead of raw file:// URI to prevent Expo Router query-param URL decoding
     router.push({
       pathname: '/loading',
       params: {
@@ -369,7 +370,7 @@ export default function AskAIScreen() {
         responseLevel: selectedTone,
         format: selectedOutput,
         category: params.initialCategory || 'General Fix',
-        attachedImage: attachedImage || undefined,
+        hasAttachedImage: attachedImage ? 'true' : 'false',
         useInternet: isInternetSearch ? 'true' : 'false',
       },
     });

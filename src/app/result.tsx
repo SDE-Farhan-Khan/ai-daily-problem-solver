@@ -1,17 +1,27 @@
 import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
+import { getConversationById } from '@/services/history-service';
+import { resolveReadableImageUri } from '@/services/image-persistence-service';
+import { exportSolutionToPdf, shareSolutionText } from '@/services/pdf-export-service';
 import {
   isSolutionSaved,
   removeSavedSolution,
   saveSolution,
   updateSavedSolutionSteps,
 } from '@/services/saved-solutions-service';
-import { StepItem } from '@/services/solution-service';
-import { getLatestImageUri, getLatestSolution, updateActiveSolutionSteps } from '@/services/solution-store';
+import { SolutionResponse, StepItem } from '@/services/solution-service';
+import {
+  getLatestImageUri,
+  getLatestSolution,
+  setLatestSolution,
+  updateActiveSolutionSteps,
+} from '@/services/solution-store';
 import { Ionicons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   LayoutAnimation,
   Linking,
   Platform,
@@ -142,16 +152,43 @@ export default function ResultScreen() {
     solutionId?: string;
     attachedImage?: string;
   }>();
-  const activeSolution = getLatestSolution();
+  const [loadedSolution, setLoadedSolution] = useState<SolutionResponse | null>(() =>
+    getLatestSolution()
+  );
+  const activeSolution = loadedSolution || getLatestSolution();
+
+  // Restore persisted solution from Firestore when reopened by solutionId (History / Save List / reload)
+  // without regenerating Gemini responses or calling Tavily
+  useEffect(() => {
+    const requestedId = params.solutionId;
+    if (!requestedId) return;
+    if (activeSolution?.requestId === requestedId) return;
+
+    let cancelled = false;
+    getConversationById(requestedId)
+      .then((persisted) => {
+        if (!cancelled && persisted) {
+          setLatestSolution(persisted);
+          setLoadedSolution(persisted);
+        }
+      })
+      .catch((err) => {
+        console.warn('[ResultScreen] Persisted solution restore notice:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [params.solutionId, activeSolution?.requestId]);
   // Priority order for displaying attached reference photo:
-  // 1. Pristine local file URI from store or active solution (e.g. file:///... or content://...)
-  // 2. Route parameter (without double-decoding)
+  // 1. Pristine persistent local file URI from store or active solution (e.g. file:///... or content://...)
+  // 2. Route parameter (repaired if single-decoded)
   // 3. In-memory data URI fallback
   const storeImage = getLatestImageUri();
   const solutionImage = activeSolution?.attachedImageUri;
   const routeImage = params.attachedImage || null;
 
-  const attachedImageUri =
+  const candidateImageUri =
     (storeImage && !storeImage.startsWith('data:') ? storeImage : null) ||
     (solutionImage && !solutionImage.startsWith('data:') ? solutionImage : null) ||
     (routeImage && !routeImage.startsWith('data:') ? routeImage : null) ||
@@ -159,7 +196,31 @@ export default function ResultScreen() {
     solutionImage ||
     routeImage ||
     null;
+
+  const [attachedImageUri, setAttachedImageUri] = useState<string | null>(candidateImageUri);
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setImageLoadFailed(false);
+
+    resolveReadableImageUri([storeImage, solutionImage, routeImage])
+      .then((resolved) => {
+        if (!cancelled) {
+          setAttachedImageUri(resolved);
+          setImageLoadFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAttachedImageUri(candidateImageUri);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storeImage, solutionImage, routeImage, candidateImageUri]);
 
   const initialStepsData = useMemo(() => {
     if (activeSolution) {
@@ -191,7 +252,11 @@ export default function ResultScreen() {
   const [isWhyExpanded, setIsWhyExpanded] = useState(false);
   const [openTroubles, setOpenTroubles] = useState<Record<number, boolean>>({});
   const [isSaved, setIsSaved] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const exportInFlightRef = useRef(false);
+  const shareInFlightRef = useRef(false);
 
   const problemPrompt =
     activeSolution?.originalQuestion ||
@@ -287,12 +352,74 @@ export default function ResultScreen() {
     }
   };
 
-  const handleExportPdf = () => {
-    showToast('Download Pdf Successfully');
+  const handleExportPdf = async () => {
+    if (exportInFlightRef.current) {
+      return;
+    }
+
+    const solutionToExport = activeSolution || getLatestSolution();
+    if (!solutionToExport) {
+      showToast('No solution available to export as PDF');
+      return;
+    }
+
+    exportInFlightRef.current = true;
+    setIsExportingPdf(true);
+
+    try {
+      const result = await exportSolutionToPdf(solutionToExport, {
+        liveSteps: steps,
+      });
+
+      if (result.status !== 'busy') {
+        showToast(result.message);
+      }
+    } catch (err: any) {
+      const errorMsg =
+        err?.message || 'Unable to generate PDF right now. Please try again.';
+      console.warn('[ResultScreen] PDF export error:', errorMsg);
+      if (Platform.OS === 'web') {
+        showToast(errorMsg);
+      } else {
+        Alert.alert('PDF Export Failed', errorMsg, [{ text: 'OK' }]);
+      }
+    } finally {
+      exportInFlightRef.current = false;
+      setIsExportingPdf(false);
+    }
   };
 
-  const handleShare = () => {
-    showToast('Link copied to clipboard');
+  const handleShare = async () => {
+    if (shareInFlightRef.current) {
+      return;
+    }
+
+    const solutionToShare = activeSolution || getLatestSolution();
+    if (!solutionToShare) {
+      showToast('No solution available to share');
+      return;
+    }
+
+    shareInFlightRef.current = true;
+    setIsSharing(true);
+
+    try {
+      const result = await shareSolutionText(solutionToShare, {
+        liveSteps: steps,
+      });
+
+      if (result.status === 'copied') {
+        showToast(result.message);
+      }
+    } catch (err: any) {
+      const errorMsg =
+        err?.message || 'Unable to share this solution right now. Please try again.';
+      console.warn('[ResultScreen] Share error:', errorMsg);
+      showToast(errorMsg);
+    } finally {
+      shareInFlightRef.current = false;
+      setIsSharing(false);
+    }
   };
 
   const userExplicitlyWantsVideos = useMemo(() => {
@@ -386,18 +513,34 @@ export default function ResultScreen() {
 
           <Pressable
             onPress={handleExportPdf}
-            style={({ pressed }) => [styles.headerIconButton, pressed && styles.pressed]}
+            disabled={isExportingPdf}
+            style={({ pressed }) => [
+              styles.headerIconButton,
+              isExportingPdf && styles.headerIconButtonBusy,
+              pressed && styles.pressed,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Export PDF"
+            accessibilityState={{ busy: isExportingPdf, disabled: isExportingPdf }}
           >
-            <Ionicons name="document-text-outline" size={24} color={FigmaColors.text} />
+            {isExportingPdf ? (
+              <ActivityIndicator size="small" color={FigmaColors.primary} />
+            ) : (
+              <Ionicons name="document-text-outline" size={24} color={FigmaColors.text} />
+            )}
           </Pressable>
 
           <Pressable
             onPress={handleShare}
-            style={({ pressed }) => [styles.headerIconButton, pressed && styles.pressed]}
+            disabled={isSharing}
+            style={({ pressed }) => [
+              styles.headerIconButton,
+              isSharing && styles.headerIconButtonBusy,
+              pressed && styles.pressed,
+            ]}
             accessibilityRole="button"
             accessibilityLabel="Share plan"
+            accessibilityState={{ busy: isSharing, disabled: isSharing }}
           >
             <Ionicons name="share-outline" size={22} color={FigmaColors.text} />
           </Pressable>
@@ -422,16 +565,16 @@ export default function ResultScreen() {
           </View>
           <Text style={styles.problemText}>{problemPrompt}</Text>
 
-          {attachedImageUri && (
+          {(attachedImageUri || activeSolution?.hasAttachedImage) && (
             <View style={styles.attachedImageContainer}>
-              {!imageLoadFailed ? (
+              {attachedImageUri && !imageLoadFailed ? (
                 <ExpoImage
                   source={{ uri: attachedImageUri }}
                   style={styles.attachedThumbnail}
                   contentFit="cover"
                   transition={150}
-                  onError={(err) => {
-                    console.warn('[ResultScreen] Attached image failed to load:', err);
+                  onError={() => {
+                    console.warn('[ResultScreen] Attached image preview failed to load');
                     setImageLoadFailed(true);
                   }}
                 />
@@ -443,9 +586,9 @@ export default function ResultScreen() {
               <View style={styles.attachedImageTextContainer}>
                 <Text style={styles.attachedImageTitle}>Attached Reference Photo</Text>
                 <Text style={styles.attachedImageSubtitle}>
-                  {!imageLoadFailed
+                  {attachedImageUri && !imageLoadFailed
                     ? 'Captured for problem diagnosis'
-                    : 'Photo analyzed by AI (local preview expired)'}
+                    : 'Photo analyzed by AI (local preview unavailable)'}
                 </Text>
               </View>
             </View>
@@ -849,6 +992,9 @@ const styles = StyleSheet.create({
   },
   headerIconButtonSaved: {
     backgroundColor: '#E0F2F1',
+  },
+  headerIconButtonBusy: {
+    opacity: 0.72,
   },
   container: {
     flex: 1,

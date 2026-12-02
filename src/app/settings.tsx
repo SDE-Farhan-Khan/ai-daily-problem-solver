@@ -127,7 +127,7 @@ export default function SettingsScreen() {
           </View>
 
           <Pressable
-            onPress={() => setIsPurchaseModalVisible(true)}
+            onPress={() => router.push('/upgrade')}
             style={({ pressed }) => [
               styles.upgradeButton,
               isCompactWidth && styles.upgradeButtonCompact,
