@@ -144,14 +144,21 @@ export default function ResultScreen() {
   }>();
   const activeSolution = getLatestSolution();
   // Priority order for displaying attached reference photo:
-  // 1. In-memory data URI preview or verified store URI (clean, instant, immune to disk cache corruption)
-  // 2. Active solution attachedImageUri
-  // 3. Route parameter (without double-decoding)
+  // 1. Pristine local file URI from store or active solution (e.g. file:///... or content://...)
+  // 2. Route parameter (without double-decoding)
+  // 3. In-memory data URI fallback
   const storeImage = getLatestImageUri();
   const solutionImage = activeSolution?.attachedImageUri;
   const routeImage = params.attachedImage || null;
 
-  const attachedImageUri = storeImage || solutionImage || routeImage || null;
+  const attachedImageUri =
+    (storeImage && !storeImage.startsWith('data:') ? storeImage : null) ||
+    (solutionImage && !solutionImage.startsWith('data:') ? solutionImage : null) ||
+    (routeImage && !routeImage.startsWith('data:') ? routeImage : null) ||
+    storeImage ||
+    solutionImage ||
+    routeImage ||
+    null;
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
 
   const initialStepsData = useMemo(() => {
@@ -419,7 +426,7 @@ export default function ResultScreen() {
             <View style={styles.attachedImageContainer}>
               {!imageLoadFailed ? (
                 <ExpoImage
-                  source={attachedImageUri}
+                  source={{ uri: attachedImageUri }}
                   style={styles.attachedThumbnail}
                   contentFit="cover"
                   transition={150}

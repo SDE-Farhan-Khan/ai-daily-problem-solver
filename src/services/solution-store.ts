@@ -28,7 +28,10 @@ export function setLatestImageUri(uri: string | null, previewDataUri?: string | 
 }
 
 export function getLatestImageUri(): string | null {
-  return activeImagePreviewUri || activeImageUri;
+  // Always prioritize the actual file URI (e.g. file:///... or content://...)
+  // Native image engines (Glide on Android) stream local files smoothly with zero memory overhead,
+  // whereas multi-megabyte base64 data URIs trigger memory limits and decode failures.
+  return activeImageUri || activeImagePreviewUri || null;
 }
 
 export function clearLatestSolution(): void {

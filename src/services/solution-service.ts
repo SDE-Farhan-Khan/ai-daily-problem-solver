@@ -406,8 +406,8 @@ export async function requestSolution(
   if (request.attachedImage) {
     // This will throw if the image cannot be read, decoded, or exceeds size limits
     imagePart = await processImageForGemini(request.attachedImage);
-    const previewDataUri = `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
-    setLatestImageUri(request.attachedImage, previewDataUri);
+    // Keep pristine file URI in store for high-performance native image decoding
+    setLatestImageUri(request.attachedImage);
   }
 
   // 3. Construct structured user prompt

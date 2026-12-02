@@ -221,30 +221,44 @@ console.log('  ✓ Firestore document size protected: zero base64 data persisted
 // Test 8: Result screen thumbnail resolution logic
 console.log('\nTest 8: Result Screen Image Resolution & Priority Order');
 function resolveResultImage(storeUri, solutionUri, routeParam) {
-  return storeUri || solutionUri || routeParam || null;
+  return (
+    (storeUri && !storeUri.startsWith('data:') ? storeUri : null) ||
+    (solutionUri && !solutionUri.startsWith('data:') ? solutionUri : null) ||
+    (routeParam && !routeParam.startsWith('data:') ? routeParam : null) ||
+    storeUri ||
+    solutionUri ||
+    routeParam ||
+    null
+  );
 }
 
 const mockPreviewDataUri = `data:image/jpeg;base64,${sampleBase64}`;
 const mockAndroidLocalUri = 'file:///data/user/0/cache/%2540anonymous/photo_123.jpg';
 
-// Priority 1: In-memory preview data URI takes precedence (instant, immune to filesystem corruption)
+// Priority 1: Pristine disk file URI takes precedence (prevents native Glide memory/buffer failures with multi-MB base64)
 assert.equal(
-  resolveResultImage(mockPreviewDataUri, mockAndroidLocalUri, 'file:///route/photo.jpg'),
-  mockPreviewDataUri
-);
-
-// Priority 2: When reopening from History/Save (no preview in memory), uses solutionUri
-assert.equal(
-  resolveResultImage(null, mockAndroidLocalUri, 'file:///route/photo.jpg'),
+  resolveResultImage(mockAndroidLocalUri, mockPreviewDataUri, 'file:///route/photo.jpg'),
   mockAndroidLocalUri
 );
 
-// Priority 3: Fallback to routeParam
+// Priority 2: When store has data URI but solution has clean file URI, prefer file URI
+assert.equal(
+  resolveResultImage(mockPreviewDataUri, mockAndroidLocalUri, 'file:///route/photo.jpg'),
+  mockAndroidLocalUri
+);
+
+// Priority 3: Fallback to data URI when no file URI is available
+assert.equal(
+  resolveResultImage(mockPreviewDataUri, null, null),
+  mockPreviewDataUri
+);
+
+// Priority 4: Fallback to routeParam
 assert.equal(
   resolveResultImage(null, null, 'file:///route/photo.jpg'),
   'file:///route/photo.jpg'
 );
 assert.equal(resolveResultImage(null, null, null), null);
-console.log('  ✓ Priority order (In-memory preview -> Solution URI -> Route param) verified');
+console.log('  ✓ Priority order (Local File URI -> Solution URI -> Route param -> Data URI fallback) verified');
 
 console.log('\n--- ALL MULTIMODAL IMAGE PIPELINE TESTS PASSED ---');

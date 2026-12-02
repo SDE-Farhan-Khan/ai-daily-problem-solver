@@ -14,11 +14,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
 
 export default function SettingsScreen() {
   const router = useRouter();
   const [isHapticsEnabled, setIsHapticsEnabled] = useState(true);
   const [isAboutModalVisible, setIsAboutModalVisible] = useState(false);
+  const [isPurchaseModalVisible, setIsPurchaseModalVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -65,7 +67,33 @@ export default function SettingsScreen() {
         <Text style={styles.sectionHeader}>App Preferences</Text>
 
         <View style={styles.preferenceCard}>
-          {/* Row 1: Haptic Feedback */}
+          {/* Row 1: Purchase Options */}
+          <Pressable
+            onPress={() => setIsPurchaseModalVisible(true)}
+            style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Purchase Options"
+          >
+            <View style={styles.prefLeft}>
+              <View style={[styles.prefIconWrapper, styles.prefIconWrapperPro]}>
+                <Ionicons name="sparkles" size={20} color={FigmaColors.primary} />
+              </View>
+              <View>
+                <Text style={styles.prefLabel}>Purchase Options</Text>
+                <Text style={styles.prefSubLabel}>View premium plans and benefits</Text>
+              </View>
+            </View>
+            <View style={styles.proRowRight}>
+              <View style={styles.proBadge}>
+                <Text style={styles.proBadgeText}>PRO</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={FigmaColors.textMuted} />
+            </View>
+          </Pressable>
+
+          <View style={styles.rowDivider} />
+
+          {/* Row 2: Haptic Feedback */}
           <View style={styles.prefRow}>
             <View style={styles.prefLeft}>
               <View style={styles.prefIconWrapper}>
@@ -83,7 +111,7 @@ export default function SettingsScreen() {
 
           <View style={styles.rowDivider} />
 
-          {/* Row 2: Tell a Friend */}
+          {/* Row 3: Tell a Friend */}
           <Pressable
             onPress={handleShareApp}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
@@ -226,6 +254,12 @@ export default function SettingsScreen() {
         </SafeAreaView>
       </Modal>
 
+      {/* Purchase Options Bottom Sheet */}
+      <PurchaseOptionsBottomSheet
+        visible={isPurchaseModalVisible}
+        onClose={() => setIsPurchaseModalVisible(false)}
+      />
+
       {/* Toast Notification */}
       {toastMessage && (
         <View style={styles.toastContainer}>
@@ -314,10 +348,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  prefIconWrapperPro: {
+    backgroundColor: '#E6F4F1',
+  },
   prefLabel: {
     fontSize: 15,
     fontWeight: '600',
     color: FigmaColors.text,
+  },
+  prefSubLabel: {
+    fontSize: 12,
+    color: FigmaColors.textSecondary,
+    marginTop: 2,
+  },
+  proRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  proBadge: {
+    backgroundColor: FigmaColors.primary,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+  },
+  proBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   rowDivider: {
     height: 1,
