@@ -36,12 +36,16 @@ type OutputOption = 'Steps' | 'Checklist' | 'Other';
 
 export default function AskAIScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ initialPrompt?: string; initialCategory?: string }>();
+  const params = useLocalSearchParams<{
+    initialPrompt?: string;
+    initialCategory?: string;
+    sheetSecondary?: string;
+  }>();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const isCompactWidth = windowWidth <= 340;
   const isCompactHeight = windowHeight < 700;
-  const bottomClearance = BottomTabInset + Math.max(insets.bottom, 12) + 18;
+  const bottomClearance = BottomTabInset + Math.max(insets.bottom, 16) + 28;
 
   // State
   const [prompt, setPrompt] = useState('');
@@ -391,62 +395,46 @@ export default function AskAIScreen() {
         >
           {/* Header */}
           <View style={styles.header}>
-            <View style={styles.headerLeftGroup}>
-              <Pressable
-                onPress={() => {
-                  if (router.canGoBack()) {
-                    router.back();
-                  } else {
-                    router.navigate('/');
-                  }
-                }}
-                style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                hitSlop={6}
+            <View style={styles.headerTopRow}>
+              <Text
+                style={[styles.headerTitle, isCompactWidth && styles.headerTitleCompact]}
+                numberOfLines={1}
               >
-                <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
-              </Pressable>
+                Ask AI
+              </Text>
 
-              <View style={styles.titleWrapper}>
-                <Text
-                  style={[styles.headerTitle, isCompactWidth && styles.headerTitleCompact]}
-                  numberOfLines={1}
+              <View style={styles.headerRightActions}>
+                {/* History Button */}
+                <Pressable
+                  onPress={() => router.push('/history')}
+                  style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Prompt History"
+                  hitSlop={6}
                 >
-                  Ask AI
-                </Text>
-                <Text
-                  style={[styles.headerSubtitle, isCompactWidth && styles.headerSubtitleCompact]}
-                  numberOfLines={1}
+                  <Ionicons name="time-outline" size={25} color={FigmaColors.text} />
+                </Pressable>
+
+                {/* Upgrade / Purchase Options Button (Far Right) */}
+                <Pressable
+                  onPress={() => setIsPurchaseModalVisible(true)}
+                  style={({ pressed }) => [styles.proPillButton, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Purchase Options and Pro features"
                 >
-                  Describe Your Problem-Get A Step By Step Plan
-                </Text>
+                  <Ionicons name="sparkles" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
+                  <Text style={styles.proPillButtonText}>PRO</Text>
+                </Pressable>
               </View>
             </View>
 
-            <View style={styles.headerRightActions}>
-              {/* History Button */}
-              <Pressable
-                onPress={() => router.push('/history')}
-                style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel="Prompt History"
-                hitSlop={6}
-              >
-                <Ionicons name="time-outline" size={25} color={FigmaColors.text} />
-              </Pressable>
-
-              {/* Upgrade / Purchase Options Button (Far Right) */}
-              <Pressable
-                onPress={() => setIsPurchaseModalVisible(true)}
-                style={({ pressed }) => [styles.proPillButton, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel="Purchase Options and Pro features"
-              >
-                <Ionicons name="sparkles" size={13} color="#FFFFFF" style={{ marginRight: 4 }} />
-                <Text style={styles.proPillButtonText}>PRO</Text>
-              </Pressable>
-            </View>
+            <Text
+              style={[styles.headerSubtitle, isCompactWidth && styles.headerSubtitleCompact]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              Describe Your Problem-Get A Step By Step Plan
+            </Text>
           </View>
 
           {/* Main Card */}
@@ -455,10 +443,10 @@ export default function AskAIScreen() {
             <TextInput
               style={[
                 styles.textArea,
-                { minHeight: isCompactHeight ? 68 : 82 },
+                { minHeight: isCompactHeight ? 94 : 116 },
               ]}
               placeholder="My Dishwasher leaves white spots on all my dishes and glasses. The spots are hard to remove and make everything look cloudy. I've tried..."
-              placeholderTextColor={FigmaColors.textMuted}
+              placeholderTextColor="#7A8082"
               multiline
               numberOfLines={5}
               value={prompt}
@@ -466,43 +454,23 @@ export default function AskAIScreen() {
               textAlignVertical="top"
             />
 
-            {/* Attached Photo Preview */}
-            {attachedImage && (
-              <View style={styles.imagePreviewWrapper}>
-                <ExpoImage
-                  source={{ uri: attachedImage }}
-                  style={styles.imagePreview}
-                  contentFit="cover"
-                  transition={200}
-                />
-                <View style={styles.imageBadgeOverlay}>
-                  <Ionicons name="image-outline" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
-                  <Text style={styles.imageBadgeText}>Photo attached</Text>
-                </View>
-                <Pressable
-                  onPress={handleRemovePhoto}
-                  style={styles.removeImageBadge}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Remove photo"
-                >
-                  <Ionicons name="close" size={14} color="#FFFFFF" />
-                </Pressable>
-              </View>
-            )}
-
-            {/* Separator */}
+            {/* Thin Horizontal Separator */}
             <View style={styles.divider} />
 
-            {/* Action Row: Mic & Camera & Web Search & Clear */}
-            <View style={styles.inputActionsRow}>
+            {/* Action Row: Mic, Camera, Web Search, Inline Photo Thumbnail & Clear */}
+            <View
+              style={[
+                styles.inputActionsRow,
+                { columnGap: isCompactWidth ? 10 : 14 },
+              ]}
+            >
               <Pressable
                 onPress={handleOpenVoice}
                 style={({ pressed }) => [styles.actionIconButton, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Speak problem"
               >
-                <Ionicons name="mic-outline" size={22} color={FigmaColors.primary} />
+                <Ionicons name="mic-outline" size={22} color="#4B5252" />
               </Pressable>
 
               <Pressable
@@ -518,7 +486,7 @@ export default function AskAIScreen() {
                 <Ionicons
                   name={attachedImage ? 'camera' : 'camera-outline'}
                   size={22}
-                  color={attachedImage ? FigmaColors.primary : FigmaColors.textSecondary}
+                  color={attachedImage ? '#1BAA9C' : '#4B5252'}
                 />
               </Pressable>
 
@@ -557,9 +525,30 @@ export default function AskAIScreen() {
                 <Ionicons
                   name={isInternetSearch ? 'globe' : 'globe-outline'}
                   size={22}
-                  color={!isOnline ? FigmaColors.textMuted : isInternetSearch ? '#FFFFFF' : FigmaColors.primary}
+                  color={!isOnline ? FigmaColors.textMuted : isInternetSearch ? '#FFFFFF' : '#4B5252'}
                 />
               </Pressable>
+
+              {/* Attached Photo Thumbnail inline on the action row */}
+              {attachedImage && (
+                <View style={styles.imagePreviewWrapper}>
+                  <ExpoImage
+                    source={{ uri: attachedImage }}
+                    style={styles.imagePreview}
+                    contentFit="cover"
+                    transition={200}
+                  />
+                  <Pressable
+                    onPress={handleRemovePhoto}
+                    style={styles.removeImageBadge}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Remove photo"
+                  >
+                    <Ionicons name="close" size={11} color="#FFFFFF" />
+                  </Pressable>
+                </View>
+              )}
 
               {prompt.length > 0 && (
                 <Pressable
@@ -583,8 +572,8 @@ export default function AskAIScreen() {
                 <Text style={styles.optionsTitle}>Output Options</Text>
                 <Ionicons
                   name={isOptionsExpanded ? 'chevron-up' : 'chevron-down'}
-                  size={20}
-                  color={FigmaColors.textSecondary}
+                  size={18}
+                  color={FigmaColors.text}
                 />
               </Pressable>
 
@@ -651,7 +640,7 @@ export default function AskAIScreen() {
               )}
             </View>
 
-            {/* Primary CTA Button -> Navigates to Loading Screen */}
+            {/* Primary CTA Button -> Compact Centered Horizontal Gradient Button */}
             <Pressable
               onPress={handleGetSolution}
               style={({ pressed }) => [
@@ -661,7 +650,11 @@ export default function AskAIScreen() {
               accessibilityRole="button"
               accessibilityLabel="Get AI Solution"
             >
-              <Ionicons name="sparkles" size={20} color="#FFFFFF" style={styles.submitIcon} />
+              <ExpoImage
+                source={require('@/assets/icons/ai-sparkles.png')}
+                style={styles.submitIcon}
+                contentFit="contain"
+              />
               <Text style={styles.submitButtonText}>Get AI Solution</Text>
             </Pressable>
           </View>
@@ -940,6 +933,7 @@ export default function AskAIScreen() {
       <PurchaseOptionsBottomSheet
         visible={isPurchaseModalVisible}
         onClose={() => setIsPurchaseModalVisible(false)}
+        secondaryAction={params.sheetSecondary === 'cancel' ? 'cancel' : 'watch-ad'}
       />
 
       {/* Floating Bottom Navigation Bar (Figma 3-Tab Bar) */}
@@ -962,64 +956,35 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: BottomTabInset + 30,
+    paddingTop: 12,
+    paddingBottom: BottomTabInset + 40,
   },
   header: {
+    marginBottom: 16,
+    marginTop: 4,
+  },
+  headerTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
-    marginTop: 2,
     gap: 8,
   },
-  headerLeftGroup: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minWidth: 0,
-  },
-  backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.08,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 2,
-      },
-    }),
-  },
-  titleWrapper: {
-    flex: 1,
-    minWidth: 0,
-  },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 25,
     fontWeight: '800',
     color: FigmaColors.text,
     letterSpacing: -0.4,
   },
   headerTitleCompact: {
-    fontSize: 21,
+    fontSize: 22,
   },
   headerSubtitle: {
-    fontSize: 12,
-    color: FigmaColors.textSecondary,
-    marginTop: 1,
+    fontSize: 13.5,
+    color: '#6E7476',
+    marginTop: 3,
   },
   headerSubtitleCompact: {
-    fontSize: 11,
+    fontSize: 12,
   },
   headerRightActions: {
     flexDirection: 'row',
@@ -1030,135 +995,128 @@ const styles = StyleSheet.create({
   proPillButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: FigmaColors.primary,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 16,
-    ...Shadows.raisedButton,
+    backgroundColor: '#1BAA9C',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 14,
   },
   proPillButtonText: {
     color: '#FFFFFF',
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   historyButton: {
-    padding: 6,
+    padding: 4,
     borderRadius: 18,
   },
   mainCard: {
-    flexGrow: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 16,
-    ...Shadows.card,
-    marginBottom: 4,
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 26,
+    marginBottom: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 2,
+      },
+      web: {
+        boxShadow: '0px 2px 10px rgba(0, 0, 0, 0.04)',
+      } as any,
+    }),
   },
   mainCardCompact: {
-    padding: 14,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 22,
   },
   textArea: {
-    flexGrow: 1,
     fontSize: 15,
-    color: FigmaColors.text,
-    minHeight: 74,
+    color: '#33383A',
+    minHeight: 96,
     maxHeight: 165,
-    lineHeight: 21,
+    lineHeight: 22,
+    padding: 0,
   },
   imagePreviewWrapper: {
-    marginTop: 12,
-    width: 80,
-    height: 80,
-    borderRadius: 14,
-    overflow: 'hidden',
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    overflow: 'visible',
     position: 'relative',
-    borderWidth: 1.5,
-    borderColor: '#D4E8E6',
-  },
-  imageBadgeOverlay: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    paddingVertical: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  imageBadgeText: {
-    fontSize: 9,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
   imagePreview: {
     width: '100%',
     height: '100%',
+    borderRadius: 8,
   },
   removeImageBadge: {
     position: 'absolute',
-    top: 4,
-    right: 4,
-    backgroundColor: FigmaColors.destructive,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    top: -5,
+    right: -5,
+    backgroundColor: '#EA4141',
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
   },
   divider: {
     height: 1,
-    backgroundColor: '#EEF2F2',
-    marginVertical: 10,
+    backgroundColor: '#D6D2D2',
+    marginTop: 12,
+    marginBottom: 16,
   },
   inputActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
     rowGap: 8,
-    columnGap: 8,
-    marginBottom: 10,
+    columnGap: 14,
+    marginBottom: 6,
   },
   actionIconButton: {
     width: 40,
     height: 40,
-    borderRadius: 12,
-    backgroundColor: '#F3F8F8',
+    borderRadius: 9,
+    backgroundColor: '#F2F3F3',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E2EBEA',
   },
   actionIconButtonActive: {
-    borderColor: FigmaColors.primary,
-    backgroundColor: '#E0F2F1',
+    backgroundColor: '#E3F4F2',
   },
   webSearchButton: {
     width: 40,
     height: 40,
-    borderRadius: 12,
-    backgroundColor: '#F3F8F8',
+    borderRadius: 9,
+    backgroundColor: '#F2F3F3',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E2EBEA',
   },
   webSearchButtonActive: {
-    backgroundColor: FigmaColors.primary,
-    borderColor: FigmaColors.primaryDark,
+    backgroundColor: '#1BAA9C',
     ...Shadows.card,
   },
   webSearchButtonOffline: {
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
-    opacity: 0.85,
+    backgroundColor: '#F5F7F8',
+    opacity: 0.75,
   },
   clearPromptButton: {
     marginLeft: 'auto',
-    height: 34,
+    height: 32,
     paddingHorizontal: 10,
-    borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    borderRadius: 9,
+    backgroundColor: '#F2F3F3',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1168,74 +1126,96 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   optionsSection: {
-    borderTopWidth: 1,
-    borderColor: '#F0F4F4',
-    paddingTop: 10,
-    marginBottom: 12,
+    marginTop: 26,
+    marginBottom: 30,
   },
   optionsHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 14,
   },
   optionsTitle: {
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: FigmaColors.text,
   },
   optionsBody: {
-    gap: 10,
+    gap: 18,
   },
   optionGroup: {
-    gap: 6,
+    gap: 8,
   },
   optionGroupLabel: {
-    fontSize: 12.5,
-    color: FigmaColors.textSecondary,
-    fontWeight: '600',
+    fontSize: 13,
+    color: '#5E6466',
+    fontWeight: '500',
   },
   pillsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    columnGap: 12,
+    rowGap: 8,
   },
   choicePill: {
-    paddingVertical: 6,
+    minWidth: 74,
+    height: 32,
     paddingHorizontal: 14,
-    borderRadius: 16,
+    borderRadius: 10,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#D4E2E0',
+    borderWidth: 1,
+    borderColor: '#DFE3E4',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   choicePillActive: {
-    backgroundColor: FigmaColors.primary,
-    borderColor: FigmaColors.primary,
+    backgroundColor: '#1BAA9C',
+    borderColor: '#1BAA9C',
   },
   choicePillText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: FigmaColors.text,
+    fontWeight: '400',
+    color: '#4E5555',
   },
   choicePillTextActive: {
     color: '#FFFFFF',
+    fontWeight: '500',
   },
   submitButton: {
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: FigmaColors.primary,
-    borderRadius: 16,
-    height: 48,
-    marginTop: 4,
-    ...Shadows.raisedButton,
+    width: 192,
+    height: 44,
+    borderRadius: 10,
+    marginTop: 8,
+    marginBottom: 4,
+    backgroundColor: '#1BAA9C',
+    backgroundImage: 'linear-gradient(90deg, #1BAA9C 0%, #1BAA9C 48%, #168E83 72%, #0D554E 100%)',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0D554E',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.2,
+        shadowRadius: 6,
+      },
+      android: {
+        elevation: 4,
+      },
+      web: {
+        boxShadow: '0px 3px 8px rgba(13, 85, 78, 0.22)',
+      } as any,
+    }),
   },
   submitIcon: {
+    width: 20,
+    height: 20,
     marginRight: 8,
   },
   submitButtonText: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 13.5,
+    fontWeight: '700',
     color: '#FFFFFF',
   },
   modalOverlay: {

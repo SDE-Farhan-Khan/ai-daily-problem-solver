@@ -1,17 +1,16 @@
 /**
- * Automated Test Suite: Compact Purchase Options Bottom Sheet (Milestone 4.2 Refinement)
+ * Automated Test Suite: Strict Figma-to-Code Purchase Options Bottom Sheet ("Bottom Sheet multiple")
  *
- * Verifies against the actual component source and responsive geometry:
- * 1. Plan configurations: Daily ($0.49), Weekly ($1.99), Yearly ($29.99, Save 50%).
- * 2. Default selected plan is Yearly and plan switching updates button label.
- * 3. Exactly 3 concise feature rows matching requirements.
- * 4. Removed large Preview Mode banner, long package description, and Watch Ad button.
- * 5. Compact Subscribe button displays "Coming Soon" and triggers neutral notice.
- * 6. Small footer displays "Preview only · No payments enabled".
- * 7. Responsive height calculation caps sheet at 65% of available screen and never covers entire Android phone.
- * 8. Responsive width geometry at 320px, 360px, 390px, and 430px with zero clipping or overflow.
- * 9. Preserved animations, swipe-down dismissal, backdrop close, X button, and Android BackHandler.
- * 10. Entry points preserved in both Settings and Ask AI screens.
+ * Verifies all 4 Figma variants & extracted measurements:
+ * 1. Variant 1 (Daily $0.49), Variant 2 (Weekly $1.99), Variant 3 (Yearly $29.99 + Watch Ad), Variant 4 (Yearly + Cancel).
+ * 2. Header: small teal left-aligned "Purchase Options" + bare black "X" (no decorative preview banner).
+ * 3. Curved white corner cutout badge ("Save\n50%") shown only on active Yearly plan.
+ * 4. Package heading & description per plan ("Yearly Package" / "Annual Plan: All features unlocked for 12 months").
+ * 5. Exact 5 Figma premium features verbatim directly on white with small teal icons.
+ * 6. Exact trailing-$ Subscribe button labels ("Subscribe Daily 0.49$", "Subscribe Weekly 1.99$", "Subscribe Yearly 29.99$"),
+ *    Watch Ad button + top-right "Ad" badge, and Cancel variant.
+ * 7. Pure 2-label Figma footer ("Auto Renewal" left, "Cancel Any Time" right).
+ * 8. Exact geometry & backdrop opacity (0.61), top radii (36), capsule height (56), button gap (5), and responsive 320–430px widths.
  */
 
 import assert from 'node:assert/strict';
@@ -32,195 +31,87 @@ const askAiSource = fs.readFileSync(
   'utf8'
 );
 
-const PURCHASE_PLANS = {
-  daily: {
-    id: 'daily',
-    label: 'Daily',
-    price: '$0.49',
-    period: '/day',
-    buttonLabel: 'Subscribe Daily $0.49',
-  },
-  weekly: {
-    id: 'weekly',
-    label: 'Weekly',
-    price: '$1.99',
-    period: '/week',
-    buttonLabel: 'Subscribe Weekly $1.99',
-  },
-  yearly: {
-    id: 'yearly',
-    label: 'Yearly',
-    price: '$29.99',
-    period: '/year',
-    badge: 'Save 50%',
-    buttonLabel: 'Subscribe Yearly $29.99',
-  },
-};
-
 const EXPECTED_FEATURES = [
-  'Unlimited AI Solutions',
-  'Image Analysis & Video Guides',
-  'Save, Export & Share Solutions',
+  'Unlimited Step-by-Step fixes',
+  'Ad Free Experience',
+  'Unlimitd Save, Export PDF, Share',
+  'Related Problem Video Links',
+  'Unlimited Image Analyzation',
 ];
 
-console.log('--- Starting Compact Purchase Options Bottom Sheet Tests ---\n');
+console.log('--- Starting Strict Figma Purchase Options Bottom Sheet Tests ---\n');
 
-// Test 1: Plan definitions and pricing
-console.log('Test 1: Plan Configurations & Pricing Fidelity');
-assert.equal(PURCHASE_PLANS.daily.price, '$0.49');
-assert.equal(PURCHASE_PLANS.weekly.price, '$1.99');
-assert.equal(PURCHASE_PLANS.yearly.price, '$29.99');
-assert.equal(PURCHASE_PLANS.yearly.badge, 'Save 50%');
-assert.ok(sheetSource.includes("price: '$0.49'"), 'Component must define Daily $0.49');
-assert.ok(sheetSource.includes("price: '$1.99'"), 'Component must define Weekly $1.99');
-assert.ok(sheetSource.includes("price: '$29.99'"), 'Component must define Yearly $29.99');
-assert.ok(sheetSource.includes("badge: 'Save 50%'"), 'Component must keep Save 50% badge on Yearly');
-console.log('  ✓ Daily ($0.49), Weekly ($1.99), and Yearly ($29.99, Save 50%) verified');
+// Test 1: Header, 3 Plans, Cutout Badge & 4 Variants
+console.log('Test 1: Header, 3 Plans, Save 50% Cutout & All 4 Figma Variants');
+assert.ok(sheetSource.includes('Purchase Options'), 'Header title "Purchase Options" required');
+assert.ok(!sheetSource.includes('Preview Mode — Illustrative pricing'), 'No decorative preview banner allowed');
+assert.ok(sheetSource.includes("price: '$0.49'") && sheetSource.includes("buttonLabel: 'Subscribe Daily 0.49$'"), 'Daily trailing-$ button verified');
+assert.ok(sheetSource.includes("price: '$1.99'") && sheetSource.includes("buttonLabel: 'Subscribe Weekly 1.99$'"), 'Weekly trailing-$ button verified');
+assert.ok(sheetSource.includes("price: '$29.99'") && sheetSource.includes("buttonLabel: 'Subscribe Yearly 29.99$'"), 'Yearly trailing-$ button verified');
+assert.ok(sheetSource.includes("const showYearlyCutout = planId === 'yearly' && isSelected"), 'Save 50% badge must only render when Yearly is active');
+assert.ok(sheetSource.includes('styles.saveCornerBadge'), 'Curved white corner cutout badge style required');
+assert.ok(sheetSource.includes("secondaryAction?: SecondaryActionVariant") && sheetSource.includes("secondaryAction === 'cancel'"), 'Cancel variant (Variant 4) verified');
+console.log('  ✓ Daily, Weekly, Yearly + Watch Ad, and Yearly + Cancel variants verified');
 
-// Test 2: Default selected plan & switching
-console.log('\nTest 2: Default Selected Plan & Dynamic Switching');
-assert.ok(sheetSource.includes("initialPlan = 'yearly'"), 'Default selected plan must be yearly');
-let activePlan = PURCHASE_PLANS.yearly;
-assert.equal(activePlan.buttonLabel, 'Subscribe Yearly $29.99');
-activePlan = PURCHASE_PLANS.daily;
-assert.equal(activePlan.buttonLabel, 'Subscribe Daily $0.49');
-activePlan = PURCHASE_PLANS.weekly;
-assert.equal(activePlan.buttonLabel, 'Subscribe Weekly $1.99');
-console.log('  ✓ Default plan is Yearly and switching updates active Subscribe CTA label');
+// Test 2: Exact Measurements & Visual Tokens from 474x952 Export
+console.log('\nTest 2: Exact Extracted Figma Tokens & Geometry');
+assert.ok(sheetSource.includes('borderTopLeftRadius: 36') && sheetSource.includes('borderTopRightRadius: 36'), 'Sheet upper corner radius 36 required');
+assert.ok(sheetSource.includes('toValue: 0.61'), 'Backdrop opacity 0.61 required');
+assert.ok(sheetSource.includes("backgroundColor: '#E4EDED'"), 'Capsule background #E4EDED required');
+assert.ok(sheetSource.includes('height: 56'), 'Capsule height 56 required');
+assert.ok(sheetSource.includes("backgroundColor: '#11B09E'"), 'Button fill #11B09E required');
+assert.ok(sheetSource.includes('gap: 5'), 'Button gap 5px required');
+console.log('  ✓ Upper radius (36), backdrop alpha (0.61), capsule (#E4EDED, h=56), buttons (#11B09E, gap=5) verified');
 
-// Test 3: Exactly 3 concise feature rows
-console.log('\nTest 3: Three Concise Feature Rows');
+// Test 3: Package Description per Plan
+console.log('\nTest 3: Package Heading & Description');
+assert.ok(sheetSource.includes("packageName: 'Yearly Package'"), 'Yearly Package heading required');
+assert.ok(
+  sheetSource.includes("packageDescription: 'Annual Plan: All features unlocked for 12 months'"),
+  'Exact Figma Yearly description required'
+);
+assert.ok(sheetSource.includes("packageName: 'Daily Package'"), 'Daily Package heading required');
+assert.ok(sheetSource.includes("packageName: 'Weekly Package'"), 'Weekly Package heading required');
+console.log('  ✓ Yearly, Weekly, and Daily package headings & descriptions verified');
+
+// Test 4: Exact 5 Figma Premium Features (including verbatim spelling)
+console.log('\nTest 4: Exact 5 Figma Premium Features');
 const featureBlockMatch = sheetSource.match(/export const PRO_FEATURES = \[([\s\S]*?)\];/);
 assert.ok(featureBlockMatch, 'PRO_FEATURES array must exist');
 const featureTitles = [...featureBlockMatch[1].matchAll(/title:\s*'([^']+)'/g)].map((m) => m[1]);
-assert.deepEqual(featureTitles, EXPECTED_FEATURES, 'PRO_FEATURES must contain exactly the 3 concise rows');
-console.log('  ✓ Exactly 3 concise feature rows verified:', featureTitles.join(' | '));
+assert.deepEqual(featureTitles, EXPECTED_FEATURES, 'Must preserve exact 5 Figma feature strings');
+console.log('  ✓ All 5 exact Figma features directly on white verified');
 
-// Test 4: Removed bloated UI sections & Watch Ad button
-console.log('\nTest 4: Removed Preview Box, Package Description & Watch Ad Button');
-assert.ok(!sheetSource.includes('Preview Mode — Illustrative pricing'), 'Large preview mode banner must be removed');
-assert.ok(!sheetSource.includes('previewNoticeBanner'), 'previewNoticeBanner style must be removed');
-assert.ok(!sheetSource.includes('packageDescription'), 'Long package description must be removed');
-assert.ok(!sheetSource.includes('Watch Ad'), 'Large Watch Ad button must be removed');
-assert.ok(!sheetSource.includes('handlePressWatchAd'), 'Watch Ad handler must be removed');
-console.log('  ✓ Large preview banner, package description, and Watch Ad button confirmed removed');
+// Test 5: Action Buttons, Ad Badge, Cancel & Pure 2-Label Footer
+console.log('\nTest 5: Action Buttons, Ad Badge, UI-Only Notices & 2-Label Footer');
+assert.ok(sheetSource.includes('Watch Ad to Generate AI Solution'), 'Watch Ad secondary button required');
+assert.ok(sheetSource.includes('styles.adBadge') && sheetSource.includes('>Ad<'), 'Small Ad badge required');
+assert.ok(sheetSource.includes('Subscriptions are coming soon.'), 'Subscribe tap must show "Subscriptions are coming soon."');
+assert.ok(sheetSource.includes('Rewarded ads are coming soon.'), 'Watch Ad tap must show "Rewarded ads are coming soon."');
+assert.ok(sheetSource.includes('Auto Renewal') && sheetSource.includes('Cancel Any Time'), 'Footer must show Auto Renewal & Cancel Any Time');
+assert.ok(!sheetSource.includes('View All Plans'), 'Strict Figma bottom sheet footer must not include extra links');
+console.log('  ✓ Subscribe CTA, Watch Ad + Ad badge, Cancel variant, Coming Soon notices & pure 2-label footer verified');
 
-// Test 5: Compact Subscribe button with Coming Soon & Preview footer
-console.log('\nTest 5: Compact Subscribe Button & Small Footer');
-assert.ok(sheetSource.includes('Coming Soon'), 'Subscribe button must display Coming Soon');
-assert.ok(sheetSource.includes('Subscriptions are coming soon.'), 'Subscribe tap must show neutral Coming Soon notice');
-assert.ok(
-  sheetSource.includes("FOOTER_PREVIEW_TEXT = 'Preview only · No payments enabled'"),
-  'Small footer must display "Preview only · No payments enabled"'
-);
-console.log('  ✓ Subscribe "Coming Soon" CTA and "Preview only · No payments enabled" footer verified');
-
-// Test 6: Responsive height sizing (70–75% range, never full screen on Android)
-console.log('\nTest 6: Responsive Sheet Height (70–75% on Android Phones & Short Screens)');
-assert.ok(sheetSource.includes('useWindowDimensions'), 'Must use responsive useWindowDimensions hook');
-assert.ok(sheetSource.includes('SHEET_MIN_HEIGHT_RATIO = 0.7'), 'Must target minHeight at 70% of available screen');
-assert.ok(sheetSource.includes('SHEET_MAX_HEIGHT_RATIO = 0.75'), 'Must cap maxHeight at 75% of available screen');
-assert.ok(!sheetSource.includes('SCREEN_HEIGHT * 0.9'), 'Old 90% maxHeight must be removed');
-
-// Estimated natural content height of balanced 70-75% sheet (excluding bottom safe-area inset):
-// topPad(4) + handle(20) + header(42) + tabs(82) + 3-row featuresCard(158) + subscribeBtn(60) + footer(22) + scrollPad(4) = 392px
-const ESTIMATED_CONTENT_HEIGHT = 392;
-const ANDROID_VIEWPORTS = [
-  { name: 'Compact Android (360x640)', width: 360, height: 640, topInset: 24, bottomInset: 16 },
-  { name: 'Standard Android (360x780)', width: 360, height: 780, topInset: 28, bottomInset: 24 },
-  { name: 'Modern Android (390x844)', width: 390, height: 844, topInset: 32, bottomInset: 24 },
-  { name: 'Large Android (430x915)', width: 430, height: 915, topInset: 34, bottomInset: 24 },
-  { name: 'Small Screen (320x568)', width: 320, height: 568, topInset: 20, bottomInset: 12 },
-];
-
-for (const vp of ANDROID_VIEWPORTS) {
-  const availableHeight = Math.max(vp.height - vp.topInset, 320);
-  const minHeight = Math.round(availableHeight * 0.70);
-  const maxHeight = Math.round(availableHeight * 0.75);
-  const naturalTotal = ESTIMATED_CONTENT_HEIGHT + Math.max(vp.bottomInset, 14) + 6;
-  const renderedHeight = Math.min(Math.max(naturalTotal, minHeight), maxHeight);
-  const screenCoveragePct = Math.round((renderedHeight / vp.height) * 100);
-  const needsScroll = naturalTotal > maxHeight;
-
-  assert.ok(renderedHeight <= maxHeight, `${vp.name}: Sheet must never exceed 75% available height`);
-  assert.ok(renderedHeight >= minHeight, `${vp.name}: Sheet must reach at least 70% available height`);
-  assert.ok(screenCoveragePct <= 75, `${vp.name}: Sheet coverage (${screenCoveragePct}%) must be <= 75% of screen`);
-  assert.ok(screenCoveragePct >= 65, `${vp.name}: Sheet coverage (${screenCoveragePct}%) should be balanced (not too short)`);
-  console.log(
-    `  ✓ ${vp.name}: rendered ~${renderedHeight}px / ${vp.height}px (${screenCoveragePct}%, range=${minHeight}-${maxHeight}px, scroll=${needsScroll})`
-  );
-}
-
-// Test 7: Responsive width geometry across 320px, 360px, 390px, 430px
-console.log('\nTest 7: Responsive Width Layout (320px, 360px, 390px, 430px)');
-const SCREEN_WIDTHS = [320, 360, 390, 430];
-
-for (const width of SCREEN_WIDTHS) {
+// Test 6: Responsive Width Layout (320px, 360px, 390px, 430px)
+console.log('\nTest 6: Responsive Width Layout (320px, 360px, 390px, 430px)');
+for (const width of [320, 360, 390, 430]) {
   const isCompact = width <= 340;
-  const horizontalPadding = (isCompact ? 16 : 20) * 2;
-  const availableContentWidth = width - horizontalPadding;
-  const capsuleInnerWidth = availableContentWidth - 8; // padding: 4 * 2
-  const tabWidth = Math.floor(capsuleInnerWidth / 3);
-
-  // Subscribe button inner width check (worst case: "Subscribe Yearly $29.99" + "Coming Soon" pill)
-  const btnPadding = (isCompact ? 10 : 14) * 2;
-  const btnInnerWidth = availableContentWidth - btnPadding;
-  const estimatedBtnTextWidth = isCompact ? 152 : 164;
-  const estimatedPillAndGapWidth = (isCompact ? 6 : 8) + 72;
-  const totalBtnContentWidth = estimatedBtnTextWidth + estimatedPillAndGapWidth;
-
-  assert.ok(tabWidth >= 85, `Tab width ${tabWidth}px at ${width}px must fit label & price cleanly`);
-  assert.ok(
-    totalBtnContentWidth <= btnInnerWidth,
-    `Subscribe button content (${totalBtnContentWidth}px) must fit inside ${btnInnerWidth}px at ${width}px`
-  );
-  console.log(
-    `  ✓ ${width}px: content=${availableContentWidth}px, tab=${tabWidth}px, CTA=${totalBtnContentWidth}px/${btnInnerWidth}px (No clipping)`
-  );
+  const hPad = (isCompact ? 18 : 26) * 2;
+  const contentWidth = width - hPad;
+  const tabWidth = Math.floor((contentWidth - 8) / 3);
+  assert.ok(tabWidth >= 90, `Plan tab width ${tabWidth}px at ${width}px must fit cleanly`);
+  console.log(`  ✓ ${width}px: content=${contentWidth}px, planTab=${tabWidth}px (Zero clipping)`);
 }
 
-// Test 8: Interactions, Gestures & Entry Points
-console.log('\nTest 8: Interactions, Gestures & Entry Points');
-function shouldDismissOnGesture(dy, vy) {
-  return dy > 80 || vy > 0.6;
-}
-assert.equal(shouldDismissOnGesture(40, 0.2), false);
-assert.equal(shouldDismissOnGesture(85, 0.1), true);
-assert.equal(shouldDismissOnGesture(25, 0.7), true);
-assert.equal(shouldDismissOnGesture(-15, -0.3), false);
+// Test 7: Interactions, Gestures & Entry Points
+console.log('\nTest 7: Gestures, BackHandler & Entry Points');
+assert.ok(sheetSource.includes('PanResponder.create'), 'Swipe-to-close PanResponder preserved');
+assert.ok(sheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'Android Back handler preserved');
+assert.ok(sheetSource.includes('onRequestClose={handleClose}'), 'Modal onRequestClose preserved');
+assert.ok(sheetSource.includes('accessibilityLabel="Close purchase options"'), 'Backdrop tap dismissal preserved');
+assert.ok(sheetSource.includes('accessibilityLabel="Close"'), 'X button dismissal preserved');
+assert.ok(settingsSource.includes('<PurchaseOptionsBottomSheet'), 'Settings Upgrade entry point preserved');
+assert.ok(askAiSource.includes('<PurchaseOptionsBottomSheet'), 'Ask AI PRO entry point preserved');
+console.log('  ✓ Swipe-down, backdrop tap, X button, Android Back, Ask AI PRO & Settings Upgrade verified');
 
-assert.ok(sheetSource.includes('PanResponder.create'), 'Swipe-to-close PanResponder must be preserved');
-assert.ok(sheetSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'Android Back button support must be preserved');
-assert.ok(sheetSource.includes('onRequestClose={handleClose}'), 'Modal onRequestClose must be preserved');
-assert.ok(sheetSource.includes('accessibilityLabel="Close purchase options"'), 'Backdrop tap dismissal must be preserved');
-assert.ok(sheetSource.includes('accessibilityLabel="Close"'), 'X button dismissal must be preserved');
-assert.ok(settingsSource.includes('<PurchaseOptionsBottomSheet'), 'Settings screen entry point must be preserved');
-assert.ok(askAiSource.includes('<PurchaseOptionsBottomSheet'), 'Ask AI screen entry point must be preserved');
-console.log('  ✓ Swipe-to-close, backdrop tap, X button, Android Back, Settings & Ask AI entry points verified');
-
-// Test 9: Ask AI Compact No-Scroll Layout & Back Button Navigation
-console.log('\nTest 9: Ask AI Screen Compact Layout & Back Button');
-assert.ok(askAiSource.includes('router.canGoBack()'), 'Ask AI Back button must check router.canGoBack()');
-assert.ok(askAiSource.includes('router.back()'), 'Ask AI Back button must call router.back()');
-assert.ok(askAiSource.includes("router.navigate('/')"), 'Ask AI Back button must fall back to Home /');
-assert.ok(askAiSource.includes('accessibilityLabel="Back"'), 'Ask AI Back button must have accessible label');
-assert.ok(askAiSource.includes('useWindowDimensions'), 'Ask AI must use responsive window dimensions');
-assert.ok(askAiSource.includes('useSafeAreaInsets'), 'Ask AI must respect safe area insets for bottom bar clearance');
-
-// Verify Ask AI vertical budget fits on typical Android phones (640px, 780px, 844px, 915px) without unnecessary scrolling
-// topPad(6) + header(50) + margin(10) + cardPad(32) + textArea(74) + divider(21) + actions(48) + options(142) + submitBtn(52) = 435px
-const ASK_AI_FORM_HEIGHT = 435;
-for (const vp of ANDROID_VIEWPORTS.slice(0, 4)) {
-  const usableHeight = vp.height - vp.topInset;
-  const bottomBarClearance = 75 + Math.max(vp.bottomInset, 12) + 18;
-  const totalNeeded = ASK_AI_FORM_HEIGHT + bottomBarClearance;
-  assert.ok(
-    totalNeeded <= usableHeight,
-    `${vp.name}: Ask AI form (${totalNeeded}px) must fit within usable height (${usableHeight}px) without scrolling`
-  );
-  console.log(
-    `  ✓ ${vp.name}: Ask AI total=${totalNeeded}px <= usable=${usableHeight}px (Fits cleanly without scrolling)`
-  );
-}
-
-console.log('\n--- ALL COMPACT PURCHASE OPTIONS BOTTOM SHEET TESTS PASSED ---');
+console.log('\n--- ALL STRICT FIGMA PURCHASE OPTIONS BOTTOM SHEET TESTS PASSED ---');

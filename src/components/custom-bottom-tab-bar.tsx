@@ -69,29 +69,31 @@ export default function CustomBottomTabBar({
   // Android gesture navigation or three-button system navigation, without double-insets).
   const effectiveBottomInset =
     typeof insets?.bottom === 'number' ? insets.bottom : safeAreaInsets.bottom;
-  const barBottomPadding = Math.max(effectiveBottomInset, 6);
+  const barBottomPadding = Math.max(effectiveBottomInset, 8);
   const horizontalPadding = windowWidth <= 340 ? 12 : 20;
+  const circleSize = windowWidth <= 340 ? 68 : 74;
 
   // Tabs visible on the bottom bar
   const visibleTabs = [
     {
       name: 'index',
       label: 'Home',
+      accessibilityLabel: 'Home',
       icon: 'home-outline' as const,
-      activeIcon: 'home' as const,
       path: '/',
     },
     {
       name: 'ask-ai',
-      label: 'Ask AI',
-      isCenter: true,
+      label: 'ASK AI',
+      accessibilityLabel: 'Ask AI',
+      isAskAi: true,
       path: '/ask-ai',
     },
     {
       name: 'save',
       label: 'Save',
+      accessibilityLabel: 'Save',
       icon: 'bookmark-outline' as const,
-      activeIcon: 'bookmark' as const,
       path: '/save',
     },
   ];
@@ -114,6 +116,23 @@ export default function CustomBottomTabBar({
     }
   };
 
+  const renderTabIcon = (tab: (typeof visibleTabs)[0], isFocused: boolean) => {
+    const color = isFocused ? '#111111' : '#4E5555';
+    if (tab.isAskAi) {
+      return (
+        <Image
+          source={require('@/assets/branding/ask-ai-glyph.png')}
+          style={[
+            styles.askAiIcon,
+            { tintColor: color },
+          ]}
+          resizeMode="contain"
+        />
+      );
+    }
+    return <Ionicons name={tab.icon as any} size={22} color={color} />;
+  };
+
   return (
     <View style={styles.wrapper} pointerEvents="box-none">
       <View
@@ -128,69 +147,40 @@ export default function CustomBottomTabBar({
         {visibleTabs.map((tab) => {
           const isFocused = tab.name === currentRouteName;
 
-          if (tab.isCenter) {
-            return (
-              <View key={tab.name} style={styles.centerTabContainer}>
-                <Pressable
-                  onPress={() => handleTabPress(tab, isFocused)}
-                  style={({ pressed }) => [
-                    styles.centerButton,
-                    isFocused && styles.centerButtonActive,
-                    pressed && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityState={isFocused ? { selected: true } : {}}
-                  accessibilityLabel="Ask AI"
-                  focusable={false}
-                >
-                  <View
-                    style={[
-                      styles.centerInnerCircle,
-                      isFocused && styles.centerInnerCircleActive,
-                    ]}
-                  >
-                    <Image
-                      source={require('@/assets/branding/ask-ai-glyph.png')}
-                      style={[styles.centerIcon, isFocused && styles.centerIconActive]}
-                      resizeMode="contain"
-                    />
-                  </View>
-                </Pressable>
-                <Text
-                  style={[styles.tabLabel, isFocused && styles.activeTabLabel]}
-                  numberOfLines={1}
-                >
-                  {tab.label}
-                </Text>
-              </View>
-            );
-          }
-
           return (
             <Pressable
               key={tab.name}
               onPress={() => handleTabPress(tab, isFocused)}
-              style={({ pressed }) => [styles.tabItem, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.tabSlot, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityState={isFocused ? { selected: true } : {}}
-              accessibilityLabel={tab.label}
+              accessibilityLabel={tab.accessibilityLabel}
               focusable={false}
             >
-              <View
-                style={[styles.iconContainer, isFocused && styles.activeIconContainer]}
-              >
-                <Ionicons
-                  name={(isFocused ? tab.activeIcon : tab.icon) as any}
-                  size={22}
-                  color={isFocused ? FigmaColors.primary : FigmaColors.textMuted}
-                />
-              </View>
-              <Text
-                style={[styles.tabLabel, isFocused && styles.activeTabLabel]}
-                numberOfLines={1}
-              >
-                {tab.label}
-              </Text>
+              {isFocused ? (
+                <View
+                  style={[
+                    styles.activeCircle,
+                    {
+                      width: circleSize,
+                      height: circleSize,
+                      borderRadius: circleSize / 2,
+                    },
+                  ]}
+                >
+                  {renderTabIcon(tab, true)}
+                  <Text style={styles.activeTabLabel} numberOfLines={1}>
+                    {tab.label}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.inactiveTabContent}>
+                  {renderTabIcon(tab, false)}
+                  <Text style={styles.tabLabel} numberOfLines={1}>
+                    {tab.label}
+                  </Text>
+                </View>
+              )}
             </Pressable>
           );
         })}
@@ -206,121 +196,88 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: 'transparent',
+    overflow: 'visible',
   },
   barContainer: {
     flexDirection: 'row',
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    minHeight: 54,
+    backgroundColor: '#F5FFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingTop: 8,
+    paddingTop: 6,
     justifyContent: 'space-between',
     alignItems: 'flex-end',
+    overflow: 'visible',
     ...Platform.select({
       ios: {
         shadowColor: '#000000',
         shadowOffset: { width: 0, height: -3 },
-        shadowOpacity: 0.07,
-        shadowRadius: 10,
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
       },
       android: {
-        elevation: 10,
+        elevation: 8,
         borderTopWidth: 1,
-        borderColor: '#E2EBEA',
+        borderColor: '#E5EFEF',
       },
+      web: {
+        boxShadow: '0px -2px 10px rgba(0, 0, 0, 0.04)',
+      } as any,
     }),
   },
-  tabItem: {
+  tabSlot: {
     flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-    paddingBottom: 4,
+    justifyContent: 'flex-end',
+    overflow: 'visible',
   },
-  iconContainer: {
-    width: 44,
-    height: 34,
-    borderRadius: 17,
+  activeCircle: {
+    marginTop: -34,
+    marginBottom: 5,
+    backgroundColor: '#EDF2F2',
+    backgroundImage: 'linear-gradient(180deg, #FFFFFF 0%, #EEF3F3 50%, #C6D5D4 100%)',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  activeIconContainer: {
-    backgroundColor: '#E6F5F3',
-    borderWidth: 1,
-    borderColor: '#CBEAE6',
-  },
-  centerTabContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingBottom: 4,
-  },
-  centerButton: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    marginTop: -24,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2.5,
-    borderColor: '#DCE9E8',
     ...Platform.select({
       ios: {
         shadowColor: '#000000',
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: 0.14,
+        shadowOffset: { width: 0, height: 5 },
+        shadowOpacity: 0.22,
         shadowRadius: 8,
       },
       android: {
-        elevation: 7,
+        elevation: 8,
       },
+      web: {
+        boxShadow: '0px 5px 12px rgba(0, 0, 0, 0.22)',
+      } as any,
     }),
   },
-  centerButtonActive: {
-    borderColor: FigmaColors.primary,
-    ...Platform.select({
-      ios: {
-        shadowColor: FigmaColors.primary,
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 9,
-      },
-    }),
-  },
-  centerInnerCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#F3F8F8',
+  inactiveTabContent: {
+    paddingVertical: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  centerInnerCircleActive: {
-    backgroundColor: '#E0F2F1',
-  },
-  centerIcon: {
-    width: 24,
-    height: 24,
-    tintColor: FigmaColors.textMuted,
-  },
-  centerIconActive: {
-    tintColor: FigmaColors.primary,
+  askAiIcon: {
+    width: 23,
+    height: 23,
   },
   tabLabel: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '500',
-    color: FigmaColors.textMuted,
+    color: '#555C5C',
     marginTop: 3,
   },
   activeTabLabel: {
-    color: FigmaColors.primary,
+    fontSize: 10.5,
+    lineHeight: 13,
+    color: '#111111',
     fontWeight: '700',
+    marginTop: 2,
   },
   pressed: {
-    opacity: 0.82,
+    opacity: 0.85,
   },
 });

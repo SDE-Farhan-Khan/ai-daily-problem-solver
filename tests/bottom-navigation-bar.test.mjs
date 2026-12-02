@@ -22,30 +22,34 @@ const tabBarSource = fs.readFileSync(
 const homeSource = fs.readFileSync(path.join(rootDir, 'src/app/index.tsx'), 'utf8');
 const askAiSource = fs.readFileSync(path.join(rootDir, 'src/app/ask-ai.tsx'), 'utf8');
 const saveSource = fs.readFileSync(path.join(rootDir, 'src/app/save.tsx'), 'utf8');
+const exploreSource = fs.readFileSync(path.join(rootDir, 'src/app/explore.tsx'), 'utf8');
+const loadingSource = fs.readFileSync(path.join(rootDir, 'src/app/loading.tsx'), 'utf8');
 
 console.log('--- Starting Bottom Navigation Bar & Android Safe Area Tests ---\n');
 
-// Test 1: Continuous white background (no transparent bottom strip)
-console.log('Test 1: Continuous White Surface Down to Bottom Edge');
+// Test 1: Continuous mint-white surface down to bottom edge (no transparent bottom strip)
+console.log('Test 1: Continuous Mint-White Surface Down to Bottom Edge');
 assert.ok(
   !tabBarSource.includes('style={[styles.wrapper, { paddingBottom'),
   'Outer transparent wrapper must NOT apply paddingBottom (which causes a disconnected light-blue strip)'
 );
 assert.ok(
   tabBarSource.includes('paddingBottom: barBottomPadding'),
-  'White barContainer must absorb safe-area bottom padding internally'
+  'barContainer must absorb safe-area bottom padding internally'
 );
 assert.ok(
-  tabBarSource.includes("backgroundColor: '#FFFFFF'"),
-  'barContainer must remain solid white (#FFFFFF)'
+  tabBarSource.includes("backgroundColor: '#F5FFFF'"),
+  'barContainer must use continuous light mint-white surface (#F5FFFF)'
 );
-console.log('  ✓ Safe-area bottom padding is applied inside white barContainer (zero disconnected strip)');
+console.log('  ✓ Safe-area bottom padding is applied inside #F5FFFF barContainer (zero disconnected strip)');
 
 // Test 2: Zero double-applied bottom insets across screens
-console.log('\nTest 2: No Double-Applied Bottom Insets on Home, Ask AI & Save');
+console.log('\nTest 2: No Double-Applied Bottom Insets on Home, Explore, Ask AI, Loading & Save');
 for (const [name, src] of [
   ['Home (index.tsx)', homeSource],
+  ['Explore More (explore.tsx)', exploreSource],
   ['Ask AI (ask-ai.tsx)', askAiSource],
+  ['Loading (loading.tsx)', loadingSource],
   ['Save (save.tsx)', saveSource],
 ]) {
   assert.ok(
@@ -61,44 +65,45 @@ for (const [name, src] of [
     `${name} must apply dynamic safe-area scroll clearance above CustomBottomTabBar`
   );
 }
-console.log('  ✓ Home, Ask AI, and Save exclude bottom SafeAreaView edge and use dynamic scroll clearance');
+console.log('  ✓ All screens exclude bottom SafeAreaView edge and use dynamic bottom clearance');
 
 // Test 3: Android Gesture Nav, 3-Button Nav & Web safe-area inset calculations
 console.log('\nTest 3: Android Gesture Navigation & Three-Button Navigation Modes');
 function computeBarBottomPadding(bottomInset) {
-  return Math.max(bottomInset, 6);
+  return Math.max(bottomInset, 8);
 }
 const NAV_MODES = [
   { name: 'Android Gesture Nav (24dp inset)', bottomInset: 24, expectedPad: 24 },
   { name: 'Android 3-Button Edge-to-Edge (48dp inset)', bottomInset: 48, expectedPad: 48 },
-  { name: 'Android 3-Button Classic / Web (0dp inset)', bottomInset: 0, expectedPad: 6 },
+  { name: 'Android 3-Button Classic / Web (0dp inset)', bottomInset: 0, expectedPad: 8 },
   { name: 'iOS Home Indicator (34dp inset)', bottomInset: 34, expectedPad: 34 },
 ];
 
 for (const mode of NAV_MODES) {
   const pad = computeBarBottomPadding(mode.bottomInset);
   assert.equal(pad, mode.expectedPad, `${mode.name} bottom padding mismatch`);
-  const contentAboveInset = 8 + 34 + 3 + 14 + 4; // 63px sleek bar body
+  const contentAboveInset = 8 + 42 + 8; // 58px compact bar body
   assert.ok(pad >= mode.bottomInset, `${mode.name}: bar content must never overlap system nav`);
-  console.log(`  ✓ ${mode.name}: barBody=${contentAboveInset}px, continuousWhiteInset=${pad}px (Zero overlap)`);
+  console.log(`  ✓ ${mode.name}: barBody=${contentAboveInset}px, continuousSurfaceInset=${pad}px (Zero overlap)`);
 }
 
-// Test 4: Figma styling, teal active state, gray inactive state, elevated Ask AI button
-console.log('\nTest 4: Active/Inactive States, Elevated Ask AI & Rounded Corners');
-assert.ok(tabBarSource.includes('borderTopLeftRadius: 24'), 'Rounded upper-left corner required');
-assert.ok(tabBarSource.includes('borderTopRightRadius: 24'), 'Rounded upper-right corner required');
+// Test 4: Figma moving raised circular active button, flat inactive tabs & rounded upper corners
+console.log('\nTest 4: Moving Raised Circular Active State, Flat Inactive State & Rounded Corners');
+assert.ok(tabBarSource.includes('borderTopLeftRadius: 24'), 'Rounded upper-left corner (24px) required');
+assert.ok(tabBarSource.includes('borderTopRightRadius: 24'), 'Rounded upper-right corner (24px) required');
 assert.ok(
-  tabBarSource.includes('color={isFocused ? FigmaColors.primary : FigmaColors.textMuted}'),
-  'Active tab icons must be teal (FigmaColors.primary) and inactive icons gray (FigmaColors.textMuted)'
+  tabBarSource.includes("const color = isFocused ? '#111111' : '#4E5555'"),
+  'Active tab icons must be crisp dark (#111111) inside circle and inactive icons muted gray (#4E5555)'
 );
 assert.ok(
-  tabBarSource.includes('activeTabLabel: {\n    color: FigmaColors.primary,') ||
-    tabBarSource.includes('activeTabLabel: {\r\n    color: FigmaColors.primary,'),
-  'Active tab label must be highlighted in teal (FigmaColors.primary)'
+  tabBarSource.includes('styles.activeCircle') &&
+    tabBarSource.includes('renderTabIcon(tab, true)') &&
+    tabBarSource.includes('styles.activeTabLabel'),
+  'Active tab must render both icon and bold label inside the raised circular active disc'
 );
-assert.ok(tabBarSource.includes('marginTop: -24'), 'Elevated circular Ask AI button must be preserved');
+assert.ok(tabBarSource.includes('marginTop: -34'), 'Raised circular active disc must protrude above bar (-34px)');
 assert.ok(tabBarSource.includes("path: '/'") && tabBarSource.includes("path: '/ask-ai'") && tabBarSource.includes("path: '/save'"), 'All 3 navigation routes must be preserved');
-console.log('  ✓ Teal active highlights, gray inactive icons, elevated Ask AI button, rounded top corners & routes verified');
+console.log('  ✓ Moving raised circular active state, inactive flat tabs, rounded top corners & routes verified');
 
 // Test 5: Responsive widths (320px, 360px, 390px, 430px)
 console.log('\nTest 5: Responsive Bar Layout Across 320px, 360px, 390px & 430px');

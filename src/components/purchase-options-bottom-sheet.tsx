@@ -1,4 +1,3 @@
-import { FigmaColors, Shadows } from '@/constants/theme';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -19,6 +18,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export type PurchasePlanId = 'daily' | 'weekly' | 'yearly';
+export type SecondaryActionVariant = 'watch-ad' | 'cancel';
 
 export interface PlanDetail {
   id: PurchasePlanId;
@@ -26,6 +26,8 @@ export interface PlanDetail {
   price: string;
   period: string;
   badge?: string;
+  packageName: string;
+  packageDescription: string;
   buttonLabel: string;
 }
 
@@ -35,14 +37,18 @@ export const PURCHASE_PLANS: Record<PurchasePlanId, PlanDetail> = {
     label: 'Daily',
     price: '$0.49',
     period: '/day',
-    buttonLabel: 'Subscribe Daily $0.49',
+    packageName: 'Daily Package',
+    packageDescription: '24-Hour Pass: All features unlocked for 1 day',
+    buttonLabel: 'Subscribe Daily 0.49$',
   },
   weekly: {
     id: 'weekly',
     label: 'Weekly',
     price: '$1.99',
     period: '/week',
-    buttonLabel: 'Subscribe Weekly $1.99',
+    packageName: 'Weekly Package',
+    packageDescription: '7-Day Pass: All features unlocked for 7 days',
+    buttonLabel: 'Subscribe Weekly 1.99$',
   },
   yearly: {
     id: 'yearly',
@@ -50,43 +56,56 @@ export const PURCHASE_PLANS: Record<PurchasePlanId, PlanDetail> = {
     price: '$29.99',
     period: '/year',
     badge: 'Save 50%',
-    buttonLabel: 'Subscribe Yearly $29.99',
+    packageName: 'Yearly Package',
+    packageDescription: 'Annual Plan: All features unlocked for 12 months',
+    buttonLabel: 'Subscribe Yearly 29.99$',
   },
 };
 
 export const PRO_FEATURES = [
   {
     id: 'feat-1',
-    icon: 'sparkles-outline' as const,
-    title: 'Unlimited AI Solutions',
+    icon: 'globe-outline' as const,
+    title: 'Unlimited Step-by-Step fixes',
   },
   {
     id: 'feat-2',
-    icon: 'images-outline' as const,
-    title: 'Image Analysis & Video Guides',
+    icon: 'shield-checkmark' as const,
+    title: 'Ad Free Experience',
   },
   {
     id: 'feat-3',
-    icon: 'bookmark-outline' as const,
-    title: 'Save, Export & Share Solutions',
+    icon: 'document-text' as const,
+    title: 'Unlimitd Save, Export PDF, Share',
+  },
+  {
+    id: 'feat-4',
+    icon: 'play-circle' as const,
+    title: 'Related Problem Video Links',
+  },
+  {
+    id: 'feat-5',
+    icon: 'images-outline' as const,
+    title: 'Unlimited Image Analyzation',
   },
 ];
 
-export const SHEET_MIN_HEIGHT_RATIO = 0.70;
-export const SHEET_MAX_HEIGHT_RATIO = 0.75;
 export const FOOTER_PREVIEW_TEXT = 'Preview only · No payments enabled';
 
 export interface PurchaseOptionsBottomSheetProps {
   visible: boolean;
   onClose: () => void;
   initialPlan?: PurchasePlanId;
+  secondaryAction?: SecondaryActionVariant;
   onPlanSelected?: (plan: PurchasePlanId) => void;
+  onViewAllPlans?: (plan: PurchasePlanId) => void;
 }
 
 export default function PurchaseOptionsBottomSheet({
   visible,
   onClose,
   initialPlan = 'yearly',
+  secondaryAction = 'watch-ad',
   onPlanSelected,
 }: PurchaseOptionsBottomSheetProps) {
   const insets = useSafeAreaInsets();
@@ -99,12 +118,11 @@ export default function PurchaseOptionsBottomSheet({
     setModalRendered(true);
   }
 
-  // Responsive metrics derived from live viewport & safe areas (70–75% height)
+  // Responsive metrics derived directly from the 474x952 Figma export proportions
   const availableHeight = Math.max(windowHeight - insets.top, 320);
-  const sheetMinHeight = Math.round(availableHeight * SHEET_MIN_HEIGHT_RATIO);
-  const sheetMaxHeight = Math.round(availableHeight * SHEET_MAX_HEIGHT_RATIO);
+  const sheetMaxHeight = Math.round(availableHeight * 0.88);
   const isCompactWidth = windowWidth <= 340;
-  const horizontalPadding = isCompactWidth ? 16 : 20;
+  const horizontalPadding = isCompactWidth ? 18 : 26;
 
   // Animation values & safe closure refs (React Compiler compatible)
   const [translateY] = useState(() => new Animated.Value(windowHeight));
@@ -183,7 +201,7 @@ export default function PurchaseOptionsBottomSheet({
           useNativeDriver: true,
         }),
         Animated.timing(backdropOpacity, {
-          toValue: 0.48,
+          toValue: 0.61,
           duration: 240,
           useNativeDriver: true,
         }),
@@ -211,12 +229,21 @@ export default function PurchaseOptionsBottomSheet({
   };
 
   const handlePressSubscribe = () => {
-    // Demonstration-only action: no payments, billing, or entitlements
+    // UI-only preview: zero billing, payments, or entitlements
     if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
       window.alert('Subscriptions are coming soon.');
       return;
     }
     Alert.alert('Subscriptions', 'Subscriptions are coming soon.', [{ text: 'OK' }]);
+  };
+
+  const handlePressWatchAd = () => {
+    // UI-only preview: zero ad SDKs or ad requests
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert('Rewarded ads are coming soon.');
+      return;
+    }
+    Alert.alert('Rewarded Ads', 'Rewarded ads are coming soon.', [{ text: 'OK' }]);
   };
 
   if (!modalRendered) {
@@ -232,7 +259,7 @@ export default function PurchaseOptionsBottomSheet({
       statusBarTranslucent
     >
       <View style={styles.modalRoot}>
-        {/* Dimmed Background Overlay */}
+        {/* Dark Semi-Transparent Backdrop (alpha 0.61 matching #585A5A over #E4EDED) */}
         <Animated.View
           style={[styles.backdrop, { opacity: backdropOpacity }]}
           accessible={false}
@@ -245,26 +272,20 @@ export default function PurchaseOptionsBottomSheet({
           />
         </Animated.View>
 
-        {/* Balanced Responsive Bottom Sheet Panel (70–75% height) */}
+        {/* Pixel-Accurate Figma Bottom Sheet Panel */}
         <Animated.View
           style={[
             styles.sheetPanel,
             {
-              minHeight: sheetMinHeight,
               maxHeight: sheetMaxHeight,
               transform: [{ translateY }],
-              paddingBottom: Math.max(insets.bottom, 14) + 6,
+              paddingBottom: Math.max(insets.bottom, 22),
             },
           ]}
         >
-          {/* Drag Handle & Top Gesture Receiver */}
-          <View {...panResponder.panHandlers} style={styles.dragHandleTouchArea}>
-            <View style={styles.dragHandle} />
-          </View>
-
-          {/* Header Row: "Purchase Options" + Close Button */}
+          {/* Exact Header: Left Teal "Purchase Options" + Right Black "X" */}
           <View style={[styles.headerRow, { paddingHorizontal: horizontalPadding }]}>
-            <View {...panResponder.panHandlers} style={styles.headerTitleDragArea}>
+            <View {...panResponder.panHandlers} style={styles.headerDragArea}>
               <Text style={styles.headerTitle} numberOfLines={1}>
                 Purchase Options
               </Text>
@@ -274,13 +295,13 @@ export default function PurchaseOptionsBottomSheet({
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Close"
-              hitSlop={8}
+              hitSlop={10}
             >
-              <Ionicons name="close" size={20} color={FigmaColors.text} />
+              <Ionicons name="close" size={22} color="#111111" />
             </Pressable>
           </View>
 
-          {/* Scrollable Content (fits naturally on typical phones, scrolls safely on short screens) */}
+          {/* Content-Driven Body (Scrolls only on very short viewports) */}
           <ScrollView
             style={styles.scrollArea}
             contentContainerStyle={[
@@ -290,11 +311,12 @@ export default function PurchaseOptionsBottomSheet({
             showsVerticalScrollIndicator={false}
             bounces={false}
           >
-            {/* Compact Plan Selector: Daily | Weekly | Yearly */}
+            {/* Three-Segment Plan Selector inside #E4EDED Capsule */}
             <View style={styles.capsuleContainer}>
               {(['daily', 'weekly', 'yearly'] as PurchasePlanId[]).map((planId) => {
                 const plan = PURCHASE_PLANS[planId];
                 const isSelected = selectedPlan === planId;
+                const showYearlyCutout = planId === 'yearly' && isSelected;
 
                 return (
                   <Pressable
@@ -303,21 +325,12 @@ export default function PurchaseOptionsBottomSheet({
                     style={[styles.planTab, isSelected && styles.planTabActive]}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: isSelected }}
-                    accessibilityLabel={`${plan.label} plan: ${plan.price}`}
+                    accessibilityLabel={`${plan.label} ${plan.price}`}
                   >
-                    {plan.badge && (
-                      <View
-                        style={[
-                          styles.badgeContainer,
-                          isSelected && styles.badgeContainerActive,
-                        ]}
-                      >
-                        <Text
-                          style={[styles.badgeText, isSelected && styles.badgeTextActive]}
-                          numberOfLines={1}
-                        >
-                          {plan.badge}
-                        </Text>
+                    {/* Exact Figma Curved White Corner Cutout Badge ("Save 50%") on active Yearly */}
+                    {showYearlyCutout && (
+                      <View style={styles.saveCornerBadge}>
+                        <Text style={styles.saveCornerBadgeText}>Save{'\n'}50%</Text>
                       </View>
                     )}
 
@@ -346,23 +359,36 @@ export default function PurchaseOptionsBottomSheet({
               })}
             </View>
 
-            {/* Three Concise Premium Feature Rows */}
-            <View style={styles.featuresCard}>
-              {PRO_FEATURES.map((item, index) => (
+            {/* Exact Package Heading & Description */}
+            <View style={styles.packageSection}>
+              <Text style={styles.packageHeading} numberOfLines={1}>
+                {activePlan.packageName}
+              </Text>
+              <Text style={styles.packageDescription}>
+                {activePlan.packageDescription}
+              </Text>
+            </View>
+
+            {/* Exact Five Feature Rows Directly on White */}
+            <View style={styles.featuresList}>
+              {PRO_FEATURES.map((item, idx) => (
                 <View
                   key={item.id}
                   style={[
                     styles.featureRow,
-                    index === PRO_FEATURES.length - 1 && styles.featureRowLast,
+                    idx === PRO_FEATURES.length - 1 && styles.featureRowLast,
                   ]}
                 >
-                  <View style={styles.featureIconCircle}>
-                    <Ionicons name={item.icon} size={15} color={FigmaColors.primary} />
-                  </View>
+                  <Ionicons
+                    name={item.icon}
+                    size={17}
+                    color="#00B1A0"
+                    style={styles.featureIcon}
+                  />
                   <Text
                     style={[
-                      styles.featureTitle,
-                      isCompactWidth && styles.featureTitleCompact,
+                      styles.featureText,
+                      isCompactWidth && styles.featureTextCompact,
                     ]}
                     numberOfLines={1}
                   >
@@ -372,39 +398,77 @@ export default function PurchaseOptionsBottomSheet({
               ))}
             </View>
 
-            {/* Compact Primary Subscribe Button (Coming Soon) */}
-            <Pressable
-              onPress={handlePressSubscribe}
-              style={({ pressed }) => [
-                styles.primaryActionButton,
-                isCompactWidth && styles.primaryActionButtonCompact,
-                pressed && styles.pressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`${activePlan.buttonLabel}, Coming Soon`}
-            >
-              <Text
-                style={[
-                  styles.primaryActionButtonText,
-                  isCompactWidth && styles.primaryActionButtonTextCompact,
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.85}
+            {/* Exact Action Area: Two Stacked Teal Rounded Buttons (5px gap) */}
+            <View style={styles.actionsContainer}>
+              {/* Primary Subscribe Button */}
+              <Pressable
+                onPress={handlePressSubscribe}
+                style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel={activePlan.buttonLabel}
               >
-                {activePlan.buttonLabel}
-              </Text>
-              <View style={styles.comingSoonPill}>
-                <Text style={styles.comingSoonPillText} numberOfLines={1}>
-                  Coming Soon
+                <Text
+                  style={[
+                    styles.actionButtonText,
+                    isCompactWidth && styles.actionButtonTextCompact,
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {activePlan.buttonLabel}
                 </Text>
-              </View>
-            </Pressable>
+              </Pressable>
 
-            {/* Compact Preview Footer */}
+              {/* Secondary Button: Watch Ad (Variants 1-3) OR Cancel (Variant 4) */}
+              {secondaryAction === 'cancel' ? (
+                <Pressable
+                  onPress={handleClose}
+                  style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel"
+                >
+                  <Text
+                    style={[
+                      styles.actionButtonText,
+                      isCompactWidth && styles.actionButtonTextCompact,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    Cancel
+                  </Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={handlePressWatchAd}
+                  style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Watch Ad to Generate AI Solution"
+                >
+                  <Text
+                    style={[
+                      styles.actionButtonText,
+                      styles.watchAdButtonText,
+                      isCompactWidth && styles.watchAdButtonTextCompact,
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    Watch Ad to Generate AI Solution
+                  </Text>
+                  <View style={styles.adBadge}>
+                    <Text style={styles.adBadgeText}>Ad</Text>
+                  </View>
+                </Pressable>
+              )}
+            </View>
+
+            {/* Exact Figma Footer: Auto Renewal (left) & Cancel Any Time (right) */}
             <View style={styles.footerRow}>
-              <Text style={styles.footerText} numberOfLines={1}>
-                {FOOTER_PREVIEW_TEXT}
+              <Text style={styles.footerLabel} numberOfLines={1}>
+                Auto Renewal
+              </Text>
+              <Text style={styles.footerLabel} numberOfLines={1}>
+                Cancel Any Time
               </Text>
             </View>
           </ScrollView>
@@ -429,117 +493,109 @@ const styles = StyleSheet.create({
   },
   sheetPanel: {
     backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 4,
+    borderTopLeftRadius: 36,
+    borderTopRightRadius: 36,
+    paddingTop: 20,
     ...Platform.select({
       ios: {
         shadowColor: '#000000',
-        shadowOffset: { width: 0, height: -6 },
+        shadowOffset: { width: 0, height: -4 },
         shadowOpacity: 0.14,
         shadowRadius: 14,
       },
       android: {
-        elevation: 14,
+        elevation: 16,
       },
     }),
-  },
-  dragHandleTouchArea: {
-    paddingVertical: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dragHandle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#CBD5E1',
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: 10,
+    paddingBottom: 22,
   },
-  headerTitleDragArea: {
+  headerDragArea: {
     flex: 1,
     marginRight: 10,
   },
   headerTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: FigmaColors.primary,
-    letterSpacing: -0.3,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#00B1A0',
+    letterSpacing: -0.2,
   },
   closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F5',
+    width: 26,
+    height: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
   scrollArea: {
-    flexGrow: 1,
+    flexGrow: 0,
   },
   scrollContent: {
-    flexGrow: 1,
-    justifyContent: 'space-between',
-    paddingBottom: 4,
+    paddingBottom: 2,
   },
   capsuleContainer: {
     flexDirection: 'row',
-    backgroundColor: '#E8EFF0',
-    borderRadius: 15,
+    backgroundColor: '#E4EDED',
+    borderRadius: 14,
     padding: 4,
-    marginTop: 8,
-    marginBottom: 14,
+    height: 56,
+    alignItems: 'stretch',
+    marginBottom: 22,
   },
   planTab: {
     flex: 1,
-    paddingTop: 11,
-    paddingBottom: 9,
-    paddingHorizontal: 4,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    paddingHorizontal: 4,
     position: 'relative',
+    overflow: 'hidden',
   },
   planTabActive: {
-    backgroundColor: FigmaColors.primary,
-    ...Shadows.raisedButton,
-    shadowOpacity: 0.16,
-    shadowRadius: 5,
-    elevation: 2,
+    backgroundColor: '#00B1A0',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.18,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 4,
+      },
+      web: {
+        boxShadow: '0px 3px 6px rgba(0, 0, 0, 0.18)',
+      },
+    }),
   },
-  badgeContainer: {
+  saveCornerBadge: {
     position: 'absolute',
-    top: -8,
-    right: 4,
+    top: 0,
+    right: 0,
     backgroundColor: '#FFFFFF',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#D7E6E4',
+    borderBottomLeftRadius: 16,
+    paddingTop: 2,
+    paddingBottom: 4,
+    paddingLeft: 7,
+    paddingRight: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  badgeContainerActive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#FFFFFF',
-  },
-  badgeText: {
-    fontSize: 8.5,
+  saveCornerBadgeText: {
+    fontSize: 6.5,
+    lineHeight: 7.5,
     fontWeight: '800',
-    color: FigmaColors.primary,
-  },
-  badgeTextActive: {
-    color: FigmaColors.primary,
+    color: '#3A4040',
+    textAlign: 'center',
   },
   planTabLabel: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: FigmaColors.text,
-    marginBottom: 1,
+    color: '#8E9797',
+    lineHeight: 16,
   },
   planTabLabelCompact: {
     fontSize: 11.5,
@@ -549,105 +605,117 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   planTabPrice: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#64748B',
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#8E9797',
+    lineHeight: 16,
   },
   planTabPriceCompact: {
-    fontSize: 12,
+    fontSize: 11.5,
   },
   planTabPriceActive: {
     color: '#FFFFFF',
+    fontWeight: '700',
   },
-  featuresCard: {
-    backgroundColor: '#F8FAFA',
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E6EFEF',
+  packageSection: {
+    marginBottom: 18,
+  },
+  packageHeading: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#111111',
+    marginBottom: 9,
+  },
+  packageDescription: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#919797',
+    lineHeight: 17,
+  },
+  featuresList: {
+    marginBottom: 22,
   },
   featureRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 13,
   },
   featureRowLast: {
     marginBottom: 0,
   },
-  featureIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#E6F4F1',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
+  featureIcon: {
+    width: 19,
+    marginRight: 9,
+    textAlign: 'center',
   },
-  featureTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: FigmaColors.text,
+  featureText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#111111',
     flex: 1,
   },
-  featureTitleCompact: {
-    fontSize: 13,
+  featureTextCompact: {
+    fontSize: 11.5,
   },
-  primaryActionButton: {
-    minHeight: 50,
-    paddingVertical: 11,
-    paddingHorizontal: 14,
-    borderRadius: 15,
-    backgroundColor: FigmaColors.primary,
+  actionsContainer: {
+    gap: 5,
+    marginBottom: 18,
+  },
+  actionButton: {
+    height: 45,
+    borderRadius: 13,
+    backgroundColor: '#11B09E',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    marginBottom: 10,
-    opacity: 0.94,
-    ...Shadows.raisedButton,
+    paddingHorizontal: 16,
+    position: 'relative',
   },
-  primaryActionButtonCompact: {
-    paddingHorizontal: 10,
-    gap: 6,
-  },
-  primaryActionButtonText: {
-    fontSize: 14,
-    fontWeight: '700',
+  actionButtonText: {
+    fontSize: 15,
+    fontWeight: '500',
     color: '#FFFFFF',
-    flexShrink: 1,
+    textAlign: 'center',
   },
-  primaryActionButtonTextCompact: {
-    fontSize: 13,
+  actionButtonTextCompact: {
+    fontSize: 13.5,
   },
-  comingSoonPill: {
-    backgroundColor: 'rgba(255, 255, 255, 0.24)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 8,
-    flexShrink: 0,
+  watchAdButtonText: {
+    fontSize: 14.5,
+    paddingHorizontal: 22,
   },
-  comingSoonPillText: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
+  watchAdButtonTextCompact: {
+    fontSize: 12.5,
+    paddingHorizontal: 24,
   },
-  footerRow: {
+  adBadge: {
+    position: 'absolute',
+    top: 2,
+    right: 6,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 2,
   },
-  footerText: {
+  adBadgeText: {
+    fontSize: 8.5,
+    fontWeight: '800',
+    color: '#111111',
+  },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 2,
+  },
+  footerLabel: {
     fontSize: 11.5,
-    color: FigmaColors.textMuted,
     fontWeight: '500',
-    textAlign: 'center',
+    color: '#8E9797',
   },
   pressed: {
     opacity: 0.85,
-    transform: [{ scale: 0.99 }],
   },
 });

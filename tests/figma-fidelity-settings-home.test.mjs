@@ -92,13 +92,14 @@ for (const prompt of EXPECTED_PROMPTS) {
   assert.ok(homeSource.includes(`prompt: '${prompt}'`), `Quick-action chip prompt "${prompt}" must exist`);
 }
 
-assert.ok(homeSource.includes('flexWrap: \'wrap\''), 'Quick-action chips must use wrapping flex layout');
+assert.ok(homeSource.includes('suggestionRows') && homeSource.includes('styles.pillRow'), 'Suggestions must be paired into 5 explicit 2-column rows');
+assert.ok(homeSource.includes('ellipsizeMode="tail"'), 'Long suggestion labels must truncate with tail ellipsis');
 assert.ok(homeSource.includes('quickChipFeatured'), 'First quick-action chip must have teal outline highlight');
 assert.ok(homeSource.includes('searchInputRef.current?.focus()'), 'Tapping search bar must focus TextInput on first tap');
 assert.ok(homeSource.includes("BackHandler.addEventListener('hardwareBackPress'"), 'Android Back button must dismiss search-focused state');
 assert.ok(homeSource.includes("keyboardDidHide"), 'Keyboard hide listener must restore normal Home view when query is empty');
 assert.ok(homeSource.includes('accessibilityLabel="Clear search"') && homeSource.includes('accessibilityLabel="Cancel search"'), 'Clear/Cancel buttons must exist');
-console.log('  ✓ All 10 Figma quick-action chips, wrapping pill grid, focus, Android Back & keyboard-hide behavior verified');
+console.log('  ✓ All 10 Figma suggestion pills, 2-column × 5-row grid, focus, Android Back & keyboard-hide behavior verified');
 
 // Test 4: Quick-Action Chip Navigation (Editable Prompt, Zero Auto API Call)
 console.log('\nTest 4: Quick-Action Chip -> Editable Ask AI Prompt (No Auto Gemini/Tavily Call)');
@@ -127,12 +128,13 @@ for (const width of WIDTHS) {
   const guideCardWidth = Math.floor(contentWidth * 0.475);
   assert.ok(guideCardWidth >= 136, `Home guide card width (${guideCardWidth}px) at ${width}px must fit illustration + label`);
 
-  // Longest quick-action chip ("I want new music to listen to...") ~ 215px compact / 235px normal
-  const longestChipWidth = isCompact ? 215 : 235;
-  assert.ok(longestChipWidth <= contentWidth, `Longest quick-action chip (${longestChipWidth}px) must fit within ${contentWidth}px at ${width}px`);
+  // 2-column suggestion row check: even shortest pair or tight pair (row with longer right/left) never exceeds contentWidth
+  const colGap = isCompact ? 5 : 6;
+  const maxPerPillAvg = Math.floor((contentWidth - colGap) / 2);
+  assert.ok(maxPerPillAvg >= 135, `Each pill slot (${maxPerPillAvg}px) at ${width}px must cleanly accommodate compact pill + ellipsis without overflow`);
 
   console.log(
-    `  ✓ ${width}px: content=${contentWidth}px, upgradeTitleSlot=${titleSlotWidth}px, guideCard=${guideCardWidth}px, maxChip=${longestChipWidth}px (No overflow)`
+    `  ✓ ${width}px: content=${contentWidth}px, upgradeTitleSlot=${titleSlotWidth}px, guideCard=${guideCardWidth}px, pillSlot=${maxPerPillAvg}px (No overflow)`
   );
 }
 

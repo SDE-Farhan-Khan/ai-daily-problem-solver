@@ -4,41 +4,50 @@ import {
   Text,
   StyleSheet,
   Animated,
+  Easing,
   Image,
   Platform,
   Pressable,
+  useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { FigmaColors, Shadows } from '@/constants/theme';
+import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import { requestSolution, ResponseLevel, OutputFormat } from '@/services/solution-service';
 import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
 import { saveConversation } from '@/services/history-service';
+import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
+import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
 
 const STATUS_STEPS = [
-  'Initializing AI solver...',
-  'Checking service configuration...',
-  'Analyzing problem context...',
-  'Preparing step-by-step plan...',
+  'Analyzing your prompt...',
+  'Checking safety & cost ...',
+  'Generating step-by-step fix...',
+  'Formatting final solution...',
 ];
 
 const STATUS_STEPS_IMAGE = [
-  'Processing attached photo...',
-  'Analyzing visual details with Gemini...',
+  'Analyzing your prompt & photo...',
+  'Checking safety & cost ...',
   'Synthesizing tailored diagnosis...',
-  'Finalizing step-by-step solution...',
+  'Formatting final solution...',
 ];
 
 const STATUS_STEPS_WEB = [
   'Connecting to live web search...',
-  'Retrieving current sources via Tavily...',
+  'Checking safety & cost ...',
   'Grounding facts with Gemini AI...',
-  'Finalizing verified solution plan...',
+  'Formatting final solution...',
 ];
 
 export default function LoadingScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactWidth = windowWidth <= 340;
+  const bottomClearance = BottomTabInset + Math.max(insets.bottom, 12) + 36;
+
   const params = useLocalSearchParams<{
     prompt?: string;
     category?: string;
@@ -46,8 +55,10 @@ export default function LoadingScreen() {
     format?: OutputFormat;
     attachedImage?: string;
     useInternet?: string;
+    preview?: string;
   }>();
 
+  const isPreview = params.preview === 'true';
   const isWebSearch = params.useInternet === 'true';
   const hasImage = Boolean(params.attachedImage);
   const activeStatusSteps = isWebSearch
@@ -56,50 +67,66 @@ export default function LoadingScreen() {
     ? STATUS_STEPS_IMAGE
     : STATUS_STEPS;
 
-  const [statusIndex, setStatusIndex] = useState(0);
+  const [statusIndex, setStatusIndex] = useState(isPreview ? 1 : 0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isPurchaseModalVisible, setIsPurchaseModalVisible] = useState(false);
 
-  // Animation values for concentric radar pulsing rings
-  const pulseAnim1 = useRef(new Animated.Value(0.85)).current;
-  const pulseAnim2 = useRef(new Animated.Value(0.7)).current;
-  const opacityAnim1 = useRef(new Animated.Value(0.7)).current;
-  const opacityAnim2 = useRef(new Animated.Value(0.5)).current;
+  // Subtle radar animations (gentle inner circle breathing + slow ambient dot orbit)
+  const breathAnim = useState(() => new Animated.Value(1))[0];
+  const orbitAnim = useState(() => new Animated.Value(0))[0];
+  const animationLoopRef = useRef<Animated.CompositeAnimation | null>(null);
 
-  // Pulse animation reference
-  const pulseLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+  const orbitRotate = orbitAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
 
   const startAnimation = useCallback(() => {
-    pulseLoopRef.current = Animated.loop(
-      Animated.parallel([
+    animationLoopRef.current = Animated.parallel([
+      Animated.loop(
         Animated.sequence([
-          Animated.timing(pulseAnim1, { toValue: 1.25, duration: 900, useNativeDriver: true }),
-          Animated.timing(pulseAnim1, { toValue: 0.85, duration: 900, useNativeDriver: true }),
-        ]),
-        Animated.sequence([
-          Animated.timing(opacityAnim1, { toValue: 0.25, duration: 900, useNativeDriver: true }),
-          Animated.timing(opacityAnim1, { toValue: 0.7, duration: 900, useNativeDriver: true }),
-        ]),
-        Animated.sequence([
-          Animated.timing(pulseAnim2, { toValue: 1.45, duration: 1200, useNativeDriver: true }),
-          Animated.timing(pulseAnim2, { toValue: 0.7, duration: 1200, useNativeDriver: true }),
-        ]),
-        Animated.sequence([
-          Animated.timing(opacityAnim2, { toValue: 0.15, duration: 1200, useNativeDriver: true }),
-          Animated.timing(opacityAnim2, { toValue: 0.5, duration: 1200, useNativeDriver: true }),
-        ]),
-      ])
-    );
-    pulseLoopRef.current.start();
-  }, [opacityAnim1, opacityAnim2, pulseAnim1, pulseAnim2]);
+          Animated.timing(breathAnim, {
+            toValue: 1.045,
+            duration: 1200,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+          Animated.timing(breathAnim, {
+            toValue: 1,
+            duration: 1200,
+            easing: Easing.inOut(Easing.ease),
+            useNativeDriver: true,
+          }),
+        ])
+      ),
+      Animated.loop(
+        Animated.timing(orbitAnim, {
+          toValue: 1,
+          duration: 12000,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        })
+      ),
+    ]);
+    animationLoopRef.current.start();
+  }, [breathAnim, orbitAnim]);
 
   const stopAnimation = useCallback(() => {
-    if (pulseLoopRef.current) {
-      pulseLoopRef.current.stop();
+    if (animationLoopRef.current) {
+      animationLoopRef.current.stop();
     }
   }, []);
 
   const executeRequest = useCallback(async () => {
+    if (isPreview) {
+      setIsLoading(true);
+      setErrorMessage(null);
+      setStatusIndex(1);
+      startAnimation();
+      return;
+    }
+
     setIsLoading(true);
     setErrorMessage(null);
     setStatusIndex(0);
@@ -155,9 +182,22 @@ export default function LoadingScreen() {
         err.message || 'Unable to generate solution. Please check your connection and try again.'
       );
     }
-  }, [params.attachedImage, params.category, params.format, params.prompt, params.responseLevel, router, startAnimation, stopAnimation]);
+  }, [
+    isPreview,
+    isWebSearch,
+    params.attachedImage,
+    params.category,
+    params.format,
+    params.prompt,
+    params.responseLevel,
+    router,
+    startAnimation,
+    stopAnimation,
+  ]);
 
   useEffect(() => {
+    if (isPreview) return;
+
     let statusTimer: any = null;
     if (isLoading) {
       statusTimer = setInterval(() => {
@@ -168,7 +208,7 @@ export default function LoadingScreen() {
     return () => {
       if (statusTimer) clearInterval(statusTimer);
     };
-  }, [isLoading, activeStatusSteps.length]);
+  }, [isLoading, isPreview, activeStatusSteps.length]);
 
   useEffect(() => {
     executeRequest();
@@ -188,10 +228,10 @@ export default function LoadingScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <View style={styles.container}>
+      <View style={[styles.container, { paddingBottom: bottomClearance }]}>
         {/* Title & Subtitle */}
         <View style={styles.header}>
-          <Text style={styles.mainTitle}>
+          <Text style={[styles.mainTitle, isCompactWidth && styles.mainTitleCompact]}>
             {errorMessage ? 'Unable to Generate\nSolution' : 'Working on your\nsolution'}
           </Text>
           <Text style={styles.subtitle}>
@@ -201,7 +241,7 @@ export default function LoadingScreen() {
           </Text>
         </View>
 
-        {/* Central Graphic Area */}
+        {/* Central Graphic & Status Area */}
         {errorMessage ? (
           <View style={styles.errorContainer}>
             <View style={styles.errorIconCircle}>
@@ -212,7 +252,12 @@ export default function LoadingScreen() {
             <Text style={styles.errorMessageText}>{errorMessage}</Text>
 
             <View style={styles.statusNoticeCard}>
-              <Ionicons name="information-circle-outline" size={18} color={FigmaColors.textSecondary} style={{ marginRight: 8, marginTop: 1 }} />
+              <Ionicons
+                name="information-circle-outline"
+                size={18}
+                color={FigmaColors.textSecondary}
+                style={{ marginRight: 8, marginTop: 1 }}
+              />
               <Text style={styles.statusNoticeText}>
                 Please verify your device connection or tap Go Back to try again with your prompt.
               </Text>
@@ -232,49 +277,70 @@ export default function LoadingScreen() {
             </View>
           </View>
         ) : (
-          <>
+          <View style={styles.centerSection}>
             <View style={styles.radarContainer}>
-              {/* Outer Pulsing Ring 2 */}
-              <Animated.View
-                style={[
-                  styles.radarRingOuter,
-                  {
-                    transform: [{ scale: pulseAnim2 }],
-                    opacity: opacityAnim2,
-                  },
-                ]}
-              />
+              {/* Outer Solid Teal Circle */}
+              <View style={styles.radarOuterCircle}>
+                {/* Subtle Gently Orbiting Radar Dots */}
+                <Animated.View
+                  style={[
+                    styles.orbitLayer,
+                    { transform: [{ rotate: orbitRotate }] },
+                  ]}
+                >
+                  <View style={styles.orbitDotTopRight} />
+                  <View style={styles.orbitDotBottomLeft} />
+                </Animated.View>
 
-              {/* Middle Pulsing Ring 1 */}
-              <Animated.View
-                style={[
-                  styles.radarRingMiddle,
-                  {
-                    transform: [{ scale: pulseAnim1 }],
-                    opacity: opacityAnim1,
-                  },
-                ]}
-              />
-
-              {/* Solid Central Teal Disc with Brain Graphic */}
-              <View style={styles.radarCoreDisc}>
-                <View style={styles.radarInnerDisc}>
+                {/* Inner Lighter Teal Breathing Circle + Crisp White Brain */}
+                <Animated.View
+                  style={[
+                    styles.radarInnerCircle,
+                    { transform: [{ scale: breathAnim }] },
+                  ]}
+                >
                   <Image
-                    source={require('@/assets/branding/brain-circuit.png')}
+                    source={require('@/assets/icons/loading-brain.png')}
                     style={styles.brainGlyph}
                     resizeMode="contain"
                   />
-                </View>
+                </Animated.View>
               </View>
             </View>
 
-            {/* Dynamic Status Pill */}
-            <View style={styles.statusWrapper}>
-              <Text style={styles.statusText}>{activeStatusSteps[statusIndex]}</Text>
-            </View>
-          </>
+            {/* Clean Unboxed Status Text Directly on Background */}
+            <Text style={styles.statusText}>
+              {isPreview ? 'Checking safety & cost ...' : activeStatusSteps[statusIndex]}
+            </Text>
+          </View>
         )}
+
+        {/* Bottom CTA: Compact Gradient Upgrade to Pro */}
+        <View style={styles.footerActions}>
+          <Pressable
+            onPress={() => setIsPurchaseModalVisible(true)}
+            style={({ pressed }) => [styles.upgradeProButton, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="Upgrade to Pro"
+          >
+            <Image
+              source={require('@/assets/icons/crown-white.png')}
+              style={styles.crownIcon}
+              resizeMode="contain"
+            />
+            <Text style={styles.upgradeProText}>Upgrade to Pro</Text>
+          </Pressable>
+        </View>
       </View>
+
+      {/* UI-Only Purchase Options Bottom Sheet */}
+      <PurchaseOptionsBottomSheet
+        visible={isPurchaseModalVisible}
+        onClose={() => setIsPurchaseModalVisible(false)}
+      />
+
+      {/* Shared Bottom Navigation Bar with ASK AI Active */}
+      <CustomBottomTabBar currentTab="ask-ai" />
     </SafeAreaView>
   );
 }
@@ -289,108 +355,133 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 24,
-    paddingTop: 40,
-    paddingBottom: 48,
+    paddingTop: 22,
   },
   header: {
     alignItems: 'center',
-    marginTop: 12,
+    marginTop: 4,
   },
   mainTitle: {
-    fontSize: 32,
+    fontSize: 27,
     fontWeight: '800',
     color: FigmaColors.text,
     textAlign: 'center',
-    letterSpacing: -0.5,
-    lineHeight: 40,
-    marginBottom: 12,
+    letterSpacing: -0.4,
+    lineHeight: 34,
+  },
+  mainTitleCompact: {
+    fontSize: 24,
+    lineHeight: 30,
   },
   subtitle: {
-    fontSize: 14,
-    color: FigmaColors.textSecondary,
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#585F61',
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 16,
+    maxWidth: 215,
+    marginTop: 10,
+  },
+  centerSection: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   radarContainer: {
-    width: 240,
-    height: 240,
+    width: 192,
+    height: 192,
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 20,
   },
-  radarRingOuter: {
-    position: 'absolute',
-    width: 230,
-    height: 230,
-    borderRadius: 115,
-    backgroundColor: 'rgba(0, 177, 160, 0.12)',
-  },
-  radarRingMiddle: {
-    position: 'absolute',
-    width: 170,
-    height: 170,
-    borderRadius: 85,
-    backgroundColor: 'rgba(0, 177, 160, 0.22)',
-  },
-  radarCoreDisc: {
-    width: 124,
-    height: 124,
-    borderRadius: 62,
-    backgroundColor: FigmaColors.primary,
+  radarOuterCircle: {
+    width: 184,
+    height: 184,
+    borderRadius: 92,
+    backgroundColor: '#18A396',
     alignItems: 'center',
     justifyContent: 'center',
-    ...Platform.select({
-      ios: {
-        shadowColor: FigmaColors.primary,
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.35,
-        shadowRadius: 14,
-      },
-      android: {
-        elevation: 8,
-      },
-    }),
+    position: 'relative',
   },
-  radarInnerDisc: {
-    width: 86,
-    height: 86,
-    borderRadius: 43,
-    backgroundColor: '#0FA293',
+  orbitLayer: {
+    position: 'absolute',
+    width: 184,
+    height: 184,
+  },
+  orbitDotTopRight: {
+    position: 'absolute',
+    top: 32,
+    right: 32,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+  },
+  orbitDotBottomLeft: {
+    position: 'absolute',
+    bottom: 36,
+    left: 36,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+  },
+  radarInnerCircle: {
+    width: 114,
+    height: 114,
+    borderRadius: 57,
+    backgroundColor: '#43AEA5',
     alignItems: 'center',
     justifyContent: 'center',
   },
   brainGlyph: {
-    width: 52,
-    height: 52,
-    tintColor: '#FFFFFF',
-  },
-  statusWrapper: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 14,
-    paddingHorizontal: 24,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#D4E2E0',
-    alignItems: 'center',
-    minWidth: 260,
-    marginBottom: 40,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.06,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 2,
-      },
-    }),
+    width: 48,
+    height: 48,
   },
   statusText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: FigmaColors.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#585F61',
     textAlign: 'center',
+    marginTop: 18,
+  },
+  footerActions: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  upgradeProButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 190,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#1BAA9C',
+    backgroundImage: 'linear-gradient(90deg, #1BAA9C 0%, #1BAA9C 48%, #168E83 72%, #0D554E 100%)',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0D554E',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.2,
+        shadowRadius: 6,
+      },
+      android: {
+        elevation: 4,
+      },
+      web: {
+        boxShadow: '0px 3px 8px rgba(13, 85, 78, 0.22)',
+      } as any,
+    }),
+  },
+  crownIcon: {
+    width: 20,
+    height: 20,
+    marginRight: 8,
+  },
+  upgradeProText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   errorContainer: {
     width: '100%',

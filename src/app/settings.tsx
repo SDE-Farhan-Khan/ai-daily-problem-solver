@@ -332,6 +332,12 @@ export default function SettingsScreen() {
       <PurchaseOptionsBottomSheet
         visible={isPurchaseModalVisible}
         onClose={() => setIsPurchaseModalVisible(false)}
+        onViewAllPlans={(plan) =>
+          router.push({
+            pathname: '/upgrade',
+            params: { plan },
+          })
+        }
       />
 
       {/* Toast Notification */}

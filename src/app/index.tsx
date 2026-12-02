@@ -21,6 +21,7 @@ import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 export interface QuickActionChip {
   id: string;
   emoji: string;
+  icon: any;
   label: string;
   prompt: string;
   featured?: boolean;
@@ -29,7 +30,8 @@ export interface QuickActionChip {
 export const QUICK_ACTION_SUGGESTIONS: QuickActionChip[] = [
   {
     id: 'qa-1',
-    emoji: '📅',
+    emoji: '🗓️',
+    icon: require('@/assets/icons/suggestions/event.png'),
     label: 'I want to plan an event',
     prompt: 'I want to plan an event',
     featured: true,
@@ -37,54 +39,63 @@ export const QUICK_ACTION_SUGGESTIONS: QuickActionChip[] = [
   {
     id: 'qa-2',
     emoji: '🎵',
+    icon: require('@/assets/icons/suggestions/music.png'),
     label: 'I want new music to listen to...',
     prompt: 'I want new music to listen to',
   },
   {
     id: 'qa-3',
     emoji: '🎨',
+    icon: require('@/assets/icons/suggestions/picture.png'),
     label: 'I want to make a picture',
     prompt: 'I want to make a picture',
   },
   {
     id: 'qa-4',
     emoji: '💡',
+    icon: require('@/assets/icons/suggestions/brainstorm.png'),
     label: 'I need help brainstorming',
     prompt: 'I need help brainstorming',
   },
   {
     id: 'qa-5',
     emoji: '💼',
+    icon: require('@/assets/icons/suggestions/job.png'),
     label: 'I need help finding a job',
     prompt: 'I need help finding a job',
   },
   {
     id: 'qa-6',
     emoji: '📝',
+    icon: require('@/assets/icons/suggestions/email.png'),
     label: 'I want to write an email',
     prompt: 'I want to write an email',
   },
   {
     id: 'qa-7',
     emoji: '🎬',
+    icon: require('@/assets/icons/suggestions/movie.png'),
     label: 'I want a new movie to watch',
     prompt: 'I want a new movie to watch',
   },
   {
     id: 'qa-8',
     emoji: '👨‍👩‍👧',
+    icon: require('@/assets/icons/suggestions/parenting.png'),
     label: 'I need parenting advice',
     prompt: 'I need parenting advice',
   },
   {
     id: 'qa-9',
     emoji: '🎉',
+    icon: require('@/assets/icons/suggestions/party.png'),
     label: 'I want to plan a party',
     prompt: 'I want to plan a party',
   },
   {
     id: 'qa-10',
     emoji: '🎁',
+    icon: require('@/assets/icons/suggestions/gift.png'),
     label: 'Help me with gift ideas',
     prompt: 'Help me with gift ideas',
   },
@@ -180,6 +191,14 @@ export default function HomeScreen() {
     );
   }, [searchQuery]);
 
+  const suggestionRows = useMemo(() => {
+    const rows: QuickActionChip[][] = [];
+    for (let i = 0; i < filteredSuggestions.length; i += 2) {
+      rows.push(filteredSuggestions.slice(i, i + 2));
+    }
+    return rows;
+  }, [filteredSuggestions]);
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Stationary Top Header & Search Bar (prevents Android soft-keyboard focus loss) */}
@@ -202,28 +221,36 @@ export default function HomeScreen() {
             hitSlop={8}
             focusable={false}
           >
-            <Ionicons name="settings-outline" size={26} color="#4A5252" />
+            <Image
+              source={require('@/assets/icons/settings-gears.png')}
+              style={styles.settingsIcon}
+              resizeMode="contain"
+            />
           </Pressable>
         </View>
 
         {/* Rounded Search Bar (First-tap reliable focus with stable right action slot) */}
         <Pressable
           onPress={() => searchInputRef.current?.focus()}
-          style={[styles.searchBar, isSearchActive && styles.searchBarFocused]}
+          style={[
+            styles.searchBar,
+            !isCompactWidth && styles.searchBarInsetRight,
+            isSearchActive && styles.searchBarFocused,
+          ]}
           accessibilityRole="search"
           accessible={false}
         >
           <Ionicons
             name="search-outline"
-            size={20}
-            color={FigmaColors.textMuted}
+            size={18}
+            color="#6E7476"
             style={styles.searchIcon}
           />
           <TextInput
             ref={searchInputRef}
             style={styles.searchInput}
             placeholder="Ask AI or Search...."
-            placeholderTextColor={FigmaColors.textMuted}
+            placeholderTextColor="#6E7476"
             value={searchQuery}
             onChangeText={setSearchQuery}
             onFocus={() => setIsSearchFocused(true)}
@@ -244,7 +271,7 @@ export default function HomeScreen() {
                 accessibilityLabel="Clear search"
                 focusable={false}
               >
-                <Ionicons name="close-circle" size={19} color={FigmaColors.textMuted} />
+                <Ionicons name="close-circle" size={18} color={FigmaColors.textMuted} />
               </Pressable>
             ) : isSearchFocused ? (
               <Pressable
@@ -254,7 +281,7 @@ export default function HomeScreen() {
                 accessibilityLabel="Cancel search"
                 focusable={false}
               >
-                <Ionicons name="close" size={19} color={FigmaColors.textMuted} />
+                <Ionicons name="close" size={18} color={FigmaColors.textMuted} />
               </Pressable>
             ) : null}
           </View>
@@ -268,6 +295,7 @@ export default function HomeScreen() {
           styles.scrollContent,
           {
             paddingHorizontal: horizontalPadding,
+            paddingTop: isSearchActive ? 18 : 16,
             paddingBottom: isSearchActive ? 24 : bottomClearance,
           },
         ]}
@@ -275,7 +303,7 @@ export default function HomeScreen() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
       >
-        {/* Search-Focused State: Figma Wrapping Quick-Action Suggestion Chips */}
+        {/* Search-Focused State: Exact Figma 5-Row × 2-Column Suggestion Pills */}
         <View
           style={[
             styles.quickActionsSection,
@@ -308,36 +336,58 @@ export default function HomeScreen() {
               </Pressable>
             </View>
           ) : (
-            <View style={styles.chipsWrapGrid} focusable={false}>
-              {filteredSuggestions.map((item) => {
-                const showFeaturedOutline = item.featured && searchQuery.trim().length === 0;
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => handleSelectSuggestion(item.prompt)}
-                    style={({ pressed }) => [
-                      styles.quickChip,
-                      isCompactWidth && styles.quickChipCompact,
-                      showFeaturedOutline && styles.quickChipFeatured,
-                      pressed && styles.pressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={item.prompt}
-                    focusable={false}
-                  >
-                    <Text style={styles.quickChipEmoji}>{item.emoji}</Text>
-                    <Text
-                      style={[
-                        styles.quickChipText,
-                        isCompactWidth && styles.quickChipTextCompact,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+            <View
+              style={[
+                styles.pillsRowsContainer,
+                isCompactWidth && styles.pillsRowsContainerCompact,
+              ]}
+              focusable={false}
+            >
+              {suggestionRows.map((rowItems, rowIndex) => (
+                <View
+                  key={`row-${rowIndex}`}
+                  style={[styles.pillRow, isCompactWidth && styles.pillRowCompact]}
+                  focusable={false}
+                >
+                  {rowItems.map((item) => {
+                    const showFeaturedOutline = item.featured && searchQuery.trim().length === 0;
+                    return (
+                      <Pressable
+                        key={item.id}
+                        onPress={() => handleSelectSuggestion(item.prompt)}
+                        style={({ pressed }) => [
+                          styles.quickChip,
+                          isCompactWidth && styles.quickChipCompact,
+                          showFeaturedOutline && styles.quickChipFeatured,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={item.prompt}
+                        focusable={false}
+                      >
+                        <Image
+                          source={item.icon}
+                          style={[
+                            styles.quickChipIcon,
+                            isCompactWidth && styles.quickChipIconCompact,
+                          ]}
+                          resizeMode="contain"
+                        />
+                        <Text
+                          style={[
+                            styles.quickChipText,
+                            isCompactWidth && styles.quickChipTextCompact,
+                          ]}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {item.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ))}
             </View>
           )}
         </View>
@@ -428,8 +478,8 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
 
-      {/* Shared Bottom Navigation Bar with Continuous Android Safe Area */}
-      <CustomBottomTabBar currentTab="index" />
+      {/* Shared Bottom Navigation Bar with Continuous Android Safe Area (hidden in search-focused mode) */}
+      {!isSearchActive && <CustomBottomTabBar currentTab="index" />}
     </SafeAreaView>
   );
 }
@@ -471,24 +521,32 @@ const styles = StyleSheet.create({
     lineHeight: 28,
   },
   settingsButton: {
-    padding: 6,
+    padding: 4,
     borderRadius: 20,
     marginLeft: 10,
     marginTop: 2,
   },
+  settingsIcon: {
+    width: 28,
+    height: 28,
+    tintColor: '#2B3030',
+  },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F5F5',
+    backgroundColor: '#F3F2F2',
     borderRadius: 26,
     paddingHorizontal: 16,
-    height: 50,
-    borderWidth: 1.5,
+    height: 52,
+    borderWidth: 1.25,
     borderColor: 'transparent',
-    marginBottom: 10,
+    marginBottom: 0,
+  },
+  searchBarInsetRight: {
+    marginRight: 18,
   },
   searchBarFocused: {
-    backgroundColor: '#F7F9F9',
+    backgroundColor: '#F5F4F4',
     borderColor: '#C5E4E0',
   },
   searchRightActionSlot: {
@@ -502,65 +560,94 @@ const styles = StyleSheet.create({
     display: 'none',
   },
   searchIcon: {
-    marginRight: 10,
+    marginRight: 8,
   },
   searchInput: {
     flex: 1,
     fontSize: 15,
     color: FigmaColors.text,
     height: '100%',
+    ...Platform.select({
+      web: {
+        outlineStyle: 'none',
+      } as any,
+    }),
   },
   quickActionsSection: {
-    marginTop: 6,
+    marginTop: 0,
   },
-  chipsWrapGrid: {
+  pillsRowsContainer: {
+    gap: 11,
+    width: '100%',
+  },
+  pillsRowsContainerCompact: {
+    gap: 9,
+  },
+  pillRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    columnGap: 8,
-    rowGap: 10,
+    alignItems: 'center',
+    columnGap: 6,
+    width: '100%',
+  },
+  pillRowCompact: {
+    columnGap: 5,
   },
   quickChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: '#E8EEEE',
-    maxWidth: '100%',
+    borderRadius: 9999,
+    height: 29,
+    paddingLeft: 8,
+    paddingRight: 10,
+    borderWidth: 0.75,
+    borderColor: '#E5ECEC',
     ...Platform.select({
       ios: {
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
+        shadowOffset: { width: 0, height: 1 },
         shadowOpacity: 0.04,
-        shadowRadius: 4,
+        shadowRadius: 3,
       },
       android: {
         elevation: 1,
       },
+      web: {
+        boxShadow: '0px 1px 3px rgba(0, 0, 0, 0.04)',
+      } as any,
     }),
   },
   quickChipCompact: {
-    paddingVertical: 7,
-    paddingHorizontal: 10,
+    height: 27,
+    paddingLeft: 6,
+    paddingRight: 8,
   },
   quickChipFeatured: {
     borderWidth: 1.25,
-    borderColor: FigmaColors.primary,
+    borderColor: '#1BAA9C',
   },
-  quickChipEmoji: {
-    fontSize: 14,
-    marginRight: 6,
+  quickChipIcon: {
+    width: 16,
+    height: 16,
+    marginRight: 5,
+    flexShrink: 0,
+  },
+  quickChipIconCompact: {
+    width: 14,
+    height: 14,
+    marginRight: 4,
   },
   quickChipText: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: '#5B6262',
+    fontSize: 10.8,
+    lineHeight: 14,
+    fontWeight: '400',
+    color: '#6A7173',
     flexShrink: 1,
   },
   quickChipTextCompact: {
-    fontSize: 11.5,
+    fontSize: 9.8,
+    lineHeight: 13,
   },
   emptySuggestionsCard: {
     backgroundColor: '#FFFFFF',
