@@ -81,7 +81,7 @@ export default function ExploreScreen() {
       pathname: '/ask-ai',
       params: {
         initialCategory: category.title,
-        initialPrompt: category.defaultPrompt,
+        initialPrompt: '',
       },
     });
   };

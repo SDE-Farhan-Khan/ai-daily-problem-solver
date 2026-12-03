@@ -176,7 +176,7 @@ export default function HomeScreen() {
     } else {
       router.navigate({
         pathname: '/ask-ai',
-        params: { initialCategory: category },
+        params: { initialCategory: category, initialPrompt: '' },
       });
     }
   };

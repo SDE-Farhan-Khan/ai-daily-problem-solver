@@ -35,6 +35,37 @@ import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-she
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
 
+const DEFAULT_PROMPT_PLACEHOLDER =
+  "My Dishwasher leaves white spots on all my dishes and glasses. The spots are hard to remove and make everything look cloudy. I've tried...";
+
+export function getCategoryPlaceholder(category?: string): string {
+  const trimmed = (category || '').trim();
+  const normalized = trimmed.toLowerCase();
+  if (!normalized) {
+    return DEFAULT_PROMPT_PLACEHOLDER;
+  }
+  if (normalized === 'fix household problems' || normalized === 'household') {
+    return 'Describe your household problem here...';
+  }
+  if (normalized === 'fix tech issues' || normalized === 'tech') {
+    return 'Describe your tech issue here...';
+  }
+  if (normalized === 'plan & cook meals' || normalized === 'cooking') {
+    return 'What would you like to cook or plan?';
+  }
+  if (
+    normalized === 'explore more' ||
+    normalized === 'explore more...' ||
+    normalized === 'explore'
+  ) {
+    return 'What would you like help with today?';
+  }
+  if (normalized === 'manage finances' || normalized === 'finance') {
+    return 'Describe your budget or finance question here...';
+  }
+  return `Describe your ${normalized} question here...`;
+}
+
 export default function AskAIScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -84,13 +115,18 @@ export default function AskAIScreen() {
     }
   }, [isOnline, isInternetSearch]);
 
+  const lastAppliedPromptRef = useRef<string | null>(null);
+  const inputPlaceholder = getCategoryPlaceholder(params.initialCategory);
+
   useEffect(() => {
-    if (params.initialPrompt) {
-      setPrompt(params.initialPrompt);
-    } else if (params.initialCategory) {
-      setPrompt(`Help me solve an issue regarding: ${params.initialCategory}. `);
+    const incomingPrompt = params.initialPrompt?.trim();
+    if (incomingPrompt && incomingPrompt !== lastAppliedPromptRef.current) {
+      lastAppliedPromptRef.current = incomingPrompt;
+      setPrompt(params.initialPrompt!);
+    } else if (!incomingPrompt) {
+      lastAppliedPromptRef.current = null;
     }
-  }, [params.initialPrompt, params.initialCategory]);
+  }, [params.initialPrompt]);
 
   useEffect(() => {
     if (Platform.OS === 'web') {
@@ -415,17 +451,6 @@ export default function AskAIScreen() {
                 >
                   <Ionicons name="time-outline" size={25} color={FigmaColors.text} />
                 </Pressable>
-
-                {/* Upgrade / Purchase Options Button (Far Right) */}
-                <Pressable
-                  onPress={() => setIsPurchaseModalVisible(true)}
-                  style={({ pressed }) => [styles.proPillButton, pressed && styles.pressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Purchase Options and Pro features"
-                >
-                  <Ionicons name="sparkles" size={12} color="#FFFFFF" style={{ marginRight: 4 }} />
-                  <Text style={styles.proPillButtonText}>PRO</Text>
-                </Pressable>
               </View>
             </View>
 
@@ -446,7 +471,7 @@ export default function AskAIScreen() {
                 styles.textArea,
                 { minHeight: isCompactHeight ? 94 : 116 },
               ]}
-              placeholder="My Dishwasher leaves white spots on all my dishes and glasses. The spots are hard to remove and make everything look cloudy. I've tried..."
+              placeholder={inputPlaceholder}
               placeholderTextColor="#7A8082"
               multiline
               numberOfLines={5}
@@ -637,6 +662,20 @@ export default function AskAIScreen() {
                       })}
                     </View>
                   </View>
+
+                  {/* Subtle Explore Pro Features Entry Point */}
+                  <Pressable
+                    onPress={() => setIsPurchaseModalVisible(true)}
+                    style={({ pressed }) => [styles.exploreProRow, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Explore Pro Features"
+                  >
+                    <View style={styles.exploreProLeft}>
+                      <Ionicons name="sparkles" size={14} color="#1BAA9C" />
+                      <Text style={styles.exploreProText}>Explore Pro Features</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={15} color="#1BAA9C" />
+                  </Pressable>
                 </View>
               )}
             </View>
@@ -993,20 +1032,6 @@ const styles = StyleSheet.create({
     gap: 6,
     flexShrink: 0,
   },
-  proPillButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#1BAA9C',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 14,
-  },
-  proPillButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
   historyButton: {
     padding: 4,
     borderRadius: 18,
@@ -1181,6 +1206,28 @@ const styles = StyleSheet.create({
   choicePillTextActive: {
     color: '#FFFFFF',
     fontWeight: '500',
+  },
+  exploreProRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F1FAF9',
+    borderWidth: 1,
+    borderColor: '#D2ECE8',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 2,
+  },
+  exploreProLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  exploreProText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0F766E',
   },
   submitButton: {
     alignSelf: 'center',
