@@ -68,6 +68,9 @@ export default function RootLayout() {
         <Stack.Screen name="explore" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="history" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="report-problem" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="terms" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="privacy" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="loading" options={{ animation: 'fade' }} />
         <Stack.Screen name="result" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="upgrade" options={{ animation: 'slide_from_bottom' }} />

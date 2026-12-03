@@ -15,7 +15,6 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, Shadows } from '@/constants/theme';
-import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -25,7 +24,6 @@ export default function SettingsScreen() {
 
   const [isHapticsEnabled, setIsHapticsEnabled] = useState(true);
   const [isAboutModalVisible, setIsAboutModalVisible] = useState(false);
-  const [isPurchaseModalVisible, setIsPurchaseModalVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -73,8 +71,8 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleComingSoon = (featureName: string) => {
-    showToast(`${featureName} is coming soon.`);
+  const handleOpenUpgrade = () => {
+    router.push('/upgrade');
   };
 
   return (
@@ -106,9 +104,9 @@ export default function SettingsScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Upgrade to Pro Gradient Banner Card (Figma Reference) */}
+        {/* Upgrade to Pro Gradient Banner Card (Figma Reference — entire card opens Unlock Pro) */}
         <Pressable
-          onPress={() => setIsPurchaseModalVisible(true)}
+          onPress={handleOpenUpgrade}
           style={({ pressed }) => [
             styles.upgradeBannerCard,
             isCompactWidth && styles.upgradeBannerCardCompact,
@@ -126,18 +124,14 @@ export default function SettingsScreen() {
             </Text>
           </View>
 
-          <Pressable
-            onPress={() => router.push('/upgrade')}
-            style={({ pressed }) => [
+          <View
+            style={[
               styles.upgradeButton,
               isCompactWidth && styles.upgradeButtonCompact,
-              pressed && styles.pressed,
             ]}
-            accessibilityRole="button"
-            accessibilityLabel="Upgrade"
           >
             <Text style={styles.upgradeButtonText}>Upgrade</Text>
-          </Pressable>
+          </View>
         </Pressable>
 
         {/* Section: App Preferences */}
@@ -198,7 +192,7 @@ export default function SettingsScreen() {
         {/* Group 2: Report a Problem (Standalone White Card per Figma) */}
         <View style={styles.preferenceGroupCard}>
           <Pressable
-            onPress={() => handleComingSoon('Report a Problem')}
+            onPress={() => router.push('/report-problem')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Report a Problem"
@@ -219,7 +213,7 @@ export default function SettingsScreen() {
         <View style={styles.preferenceGroupCard}>
           {/* Row 4: Terms of Service */}
           <Pressable
-            onPress={() => handleComingSoon('Terms of Service')}
+            onPress={() => router.push('/terms')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Terms of Service"
@@ -239,7 +233,7 @@ export default function SettingsScreen() {
 
           {/* Row 5: Privacy Policy */}
           <Pressable
-            onPress={() => handleComingSoon('Privacy Policy')}
+            onPress={() => router.push('/privacy')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Privacy Policy"
@@ -327,18 +321,6 @@ export default function SettingsScreen() {
           </ScrollView>
         </SafeAreaView>
       </Modal>
-
-      {/* Purchase Options Bottom Sheet (Shared Component) */}
-      <PurchaseOptionsBottomSheet
-        visible={isPurchaseModalVisible}
-        onClose={() => setIsPurchaseModalVisible(false)}
-        onViewAllPlans={(plan) =>
-          router.push({
-            pathname: '/upgrade',
-            params: { plan },
-          })
-        }
-      />
 
       {/* Toast Notification */}
       {toastMessage && (
