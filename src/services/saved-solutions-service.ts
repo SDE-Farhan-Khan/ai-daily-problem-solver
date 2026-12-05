@@ -10,9 +10,9 @@
  * requires zero additional rules deployment, and produces zero permission-denied errors.
  */
 
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -23,9 +23,59 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { ensureGuestAuthenticated, getCurrentUserId } from './auth';
+import { auth, ensureGuestAuthenticated, getCurrentUserId } from './auth';
 import { db } from './firebase';
 import { SolutionResponse, StepItem } from './solution-service';
+
+interface SavedSolutionsSessionCache {
+  uid: string;
+  items: SavedSolutionItem[];
+  hasLoaded: boolean;
+}
+
+// Session-memory cache strictly scoped to the active Firebase user UID
+let sessionCache: SavedSolutionsSessionCache | null = null;
+let inFlightFetch: {
+  uid: string;
+  token: symbol;
+  promise: Promise<SavedSolutionItem[]>;
+} | null = null;
+
+// Automatically clear/segregate cached data whenever the authenticated user changes or signs out
+onAuthStateChanged(auth, (user) => {
+  const nextUid = user?.uid ?? null;
+  if (sessionCache && sessionCache.uid !== nextUid) {
+    sessionCache = null;
+  }
+  if (inFlightFetch && inFlightFetch.uid !== nextUid) {
+    inFlightFetch = null;
+  }
+});
+
+/**
+ * Returns the last successfully loaded saved solutions for the specified (or active) user.
+ * Never returns data belonging to a different user.
+ */
+export function getCachedSavedSolutions(
+  uid?: string | null
+): { items: SavedSolutionItem[]; hasLoaded: boolean } {
+  const targetUid = uid ?? getCurrentUserId();
+  if (!targetUid || !sessionCache || sessionCache.uid !== targetUid) {
+    return { items: [], hasLoaded: false };
+  }
+  return {
+    items: [...sessionCache.items],
+    hasLoaded: sessionCache.hasLoaded,
+  };
+}
+
+/**
+ * Explicitly clears the in-memory saved solutions cache.
+ */
+export function clearSavedSolutionsCache(): void {
+  sessionCache = null;
+  inFlightFetch = null;
+}
 
 export interface SavedSolutionItem {
   id: string; // Matches solution.requestId
@@ -222,12 +272,24 @@ export async function saveSolution(
   const convRef = doc(db, 'users', uid, 'conversations', solutionId);
   await setDoc(convRef, savedItemData, { merge: true });
 
-  return {
+  const savedResult: SavedSolutionItem = {
     ...savedItemData,
     createdAt: new Date(),
     updatedAt: new Date(),
     savedAt: new Date(),
   };
+
+  // Synchronize user-scoped session cache if already hydrated for this user
+  if (sessionCache && sessionCache.uid === uid && sessionCache.hasLoaded) {
+    const filtered = sessionCache.items.filter((item) => item.id !== solutionId);
+    sessionCache = {
+      uid,
+      items: [savedResult, ...filtered],
+      hasLoaded: true,
+    };
+  }
+
+  return savedResult;
 }
 
 /**
@@ -252,6 +314,25 @@ export async function updateSavedSolutionSteps(
       progressPercent,
       updatedAt: serverTimestamp(),
     });
+
+    // Keep cached card progress & steps in sync immediately
+    if (sessionCache && sessionCache.uid === uid) {
+      sessionCache = {
+        ...sessionCache,
+        items: sessionCache.items.map((item) =>
+          item.id === solutionId
+            ? {
+                ...item,
+                steps: sanitizedSteps,
+                progressPercent,
+                solution: item.solution
+                  ? { ...item.solution, steps: sanitizedSteps }
+                  : item.solution,
+              }
+            : item
+        ),
+      };
+    }
   } catch (err: any) {
     console.warn('[SavedSolutionsService] Update steps notice:', err?.message || err);
   }
@@ -270,75 +351,121 @@ export async function removeSavedSolution(solutionId: string): Promise<void> {
     isSaved: false,
     removedAt: serverTimestamp(),
   });
+
+  // Immediately remove from the user's session cache so revisiting never resurrects it
+  if (sessionCache && sessionCache.uid === uid) {
+    sessionCache = {
+      ...sessionCache,
+      items: sessionCache.items.filter((item) => item.id !== solutionId),
+    };
+  }
 }
 
 /**
  * Retrieves all saved solutions for the authenticated user, ordered newest first.
  * Queries users/{userId}/conversations where isSaved == true.
+ * Deduplicates concurrent in-flight fetches for the same user and updates the
+ * user-scoped session cache without risking cross-user leakage.
  */
 export async function getSavedSolutions(limitCount = 50): Promise<SavedSolutionItem[]> {
-  try {
-    const uid = await ensureGuestAuthenticated();
-    if (!uid) return [];
+  const uid = await ensureGuestAuthenticated();
+  if (!uid) return [];
 
-    const convsCol = collection(db, 'users', uid, 'conversations');
-    let convSnap;
-    try {
-      const q = query(convsCol, where('isSaved', '==', true), limit(limitCount));
-      convSnap = await getDocs(q);
-    } catch {
-      // In-memory fallback if index is building
-      convSnap = await getDocs(query(convsCol, limit(limitCount)));
-    }
-
-    const items: SavedSolutionItem[] = [];
-
-    convSnap.forEach((docSnap) => {
-      const data = docSnap.data();
-      if (data.isSaved !== true) return;
-
-      const rawDate = data.savedAt || data.createdAt || data.clientTimestamp;
-      const steps = (data.savedSteps || data.steps || data.solution?.steps || []) as StepItem[];
-
-      items.push({
-        id: docSnap.id,
-        userId: data.userId || uid,
-        title: data.savedTitle || data.title || generateGuideTitle(data.solution || { originalQuestion: data.query }),
-        originalQuestion: data.query || data.question || data.originalQuestion || '',
-        category: data.category || data.solution?.category || 'General',
-        responseType: data.responseType || data.solution?.responseType || 'how_to',
-        responseLevel: data.tone || data.responseLevel || data.solution?.responseLevel || 'Simple',
-        outputFormat: data.format || data.outputFormat || data.solution?.outputFormat || 'Steps',
-        solution: data.solution as SolutionResponse,
-        steps,
-        progressPercent:
-          typeof data.progressPercent === 'number'
-            ? data.progressPercent
-            : calculateProgressPercent(steps),
-        timeEstimate: data.timeEstimate || estimateGuideTime(data.solution || {}, steps),
-        createdAt: rawDate,
-        updatedAt: data.updatedAt,
-        savedAt: data.savedAt || rawDate,
-      });
-    });
-
-    // Sort newest first
-    items.sort((a, b) => {
-      const getMillis = (val: any) => {
-        if (!val) return 0;
-        if (typeof val?.toMillis === 'function') return val.toMillis();
-        if (typeof val.seconds === 'number') return val.seconds * 1000;
-        const d = new Date(val).getTime();
-        return isNaN(d) ? 0 : d;
-      };
-      const timeA = getMillis(a.savedAt) || getMillis(a.createdAt);
-      const timeB = getMillis(b.savedAt) || getMillis(b.createdAt);
-      return timeB - timeA;
-    });
-
-    return items;
-  } catch (error: any) {
-    console.warn('[SavedSolutionsService] Failed to fetch saved solutions:', error?.message || error);
-    return [];
+  // Reuse an already in-flight request for the same authenticated user
+  if (inFlightFetch && inFlightFetch.uid === uid) {
+    return inFlightFetch.promise;
   }
+
+  const requestToken = Symbol('saved-solutions-fetch');
+
+  const fetchPromise = (async (): Promise<SavedSolutionItem[]> => {
+    try {
+      const convsCol = collection(db, 'users', uid, 'conversations');
+      let convSnap;
+      try {
+        const q = query(convsCol, where('isSaved', '==', true), limit(limitCount));
+        convSnap = await getDocs(q);
+      } catch {
+        // In-memory fallback if index is building
+        convSnap = await getDocs(query(convsCol, limit(limitCount)));
+      }
+
+      const items: SavedSolutionItem[] = [];
+      const seenIds = new Set<string>();
+
+      convSnap.forEach((docSnap) => {
+        const data = docSnap.data();
+        if (data.isSaved !== true) return;
+        if (seenIds.has(docSnap.id)) return;
+        seenIds.add(docSnap.id);
+
+        const rawDate = data.savedAt || data.createdAt || data.clientTimestamp;
+        const steps = (data.savedSteps || data.steps || data.solution?.steps || []) as StepItem[];
+
+        items.push({
+          id: docSnap.id,
+          userId: data.userId || uid,
+          title:
+            data.savedTitle ||
+            data.title ||
+            generateGuideTitle(data.solution || { originalQuestion: data.query }),
+          originalQuestion: data.query || data.question || data.originalQuestion || '',
+          category: data.category || data.solution?.category || 'General',
+          responseType: data.responseType || data.solution?.responseType || 'how_to',
+          responseLevel: data.tone || data.responseLevel || data.solution?.responseLevel || 'Simple',
+          outputFormat: data.format || data.outputFormat || data.solution?.outputFormat || 'Steps',
+          solution: data.solution as SolutionResponse,
+          steps,
+          progressPercent:
+            typeof data.progressPercent === 'number'
+              ? data.progressPercent
+              : calculateProgressPercent(steps),
+          timeEstimate: data.timeEstimate || estimateGuideTime(data.solution || {}, steps),
+          createdAt: rawDate,
+          updatedAt: data.updatedAt,
+          savedAt: data.savedAt || rawDate,
+        });
+      });
+
+      // Sort newest first
+      items.sort((a, b) => {
+        const getMillis = (val: any) => {
+          if (!val) return 0;
+          if (typeof val?.toMillis === 'function') return val.toMillis();
+          if (typeof val.seconds === 'number') return val.seconds * 1000;
+          const d = new Date(val).getTime();
+          return isNaN(d) ? 0 : d;
+        };
+        const timeA = getMillis(a.savedAt) || getMillis(a.createdAt);
+        const timeB = getMillis(b.savedAt) || getMillis(b.createdAt);
+        return timeB - timeA;
+      });
+
+      // Only write cache if the active authenticated user has not changed mid-flight
+      const currentUid = getCurrentUserId();
+      if (!currentUid || currentUid === uid) {
+        sessionCache = {
+          uid,
+          items,
+          hasLoaded: true,
+        };
+      }
+
+      return items;
+    } catch (error: any) {
+      console.warn('[SavedSolutionsService] Failed to fetch saved solutions:', error?.message || error);
+      // Preserve last valid user-scoped cached items on transient network failure
+      if (sessionCache && sessionCache.uid === uid && sessionCache.hasLoaded) {
+        return [...sessionCache.items];
+      }
+      return [];
+    } finally {
+      if (inFlightFetch && inFlightFetch.token === requestToken) {
+        inFlightFetch = null;
+      }
+    }
+  })();
+
+  inFlightFetch = { uid, token: requestToken, promise: fetchPromise };
+  return fetchPromise;
 }

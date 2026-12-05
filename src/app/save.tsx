@@ -1,5 +1,8 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
   View,
   Text,
   StyleSheet,
@@ -13,10 +16,13 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { onAuthStateChanged } from 'firebase/auth';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
+import { auth, getCurrentUserId } from '@/services/auth';
 import {
   SavedSolutionItem,
+  getCachedSavedSolutions,
   getSavedSolutions,
   removeSavedSolution,
   getCategoryIllustration,
@@ -24,31 +30,142 @@ import {
 import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
 import { SolutionResponse } from '@/services/solution-service';
 
+const SKELETON_CARD_IDS = ['sk-1', 'sk-2', 'sk-3'] as const;
+
 export default function SaveScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const bottomClearance = BottomTabInset + Math.max(insets.bottom, 12) + 20;
-  const [savedGuides, setSavedGuides] = useState<SavedSolutionItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+
+  // Hydrate immediately from user-scoped session cache to eliminate repeat spinners on tab switches
+  const [initialCache] = useState(() => getCachedSavedSolutions(getCurrentUserId()));
+  const [savedGuides, setSavedGuides] = useState<SavedSolutionItem[]>(initialCache.items);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(initialCache.hasLoaded);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [itemToDelete, setItemToDelete] = useState<SavedSolutionItem | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  // Subtle one-time fade-in (200ms) ONLY when data first becomes visible; never repeats on tab revisit
+  const [listOpacity] = useState(() => new Animated.Value(initialCache.hasLoaded ? 1 : 0));
+  const hasAnimatedInitialRevealRef = useRef<boolean>(initialCache.hasLoaded);
+  const fadeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useRef<boolean>(false);
+
+  // Concurrency, auth-isolation, and unmount safety refs
+  const isMountedRef = useRef<boolean>(true);
+  const activeUidRef = useRef<string | null>(getCurrentUserId());
+  const fetchSeqRef = useRef<number>(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        reduceMotionRef.current = Boolean(enabled);
+      })
+      .catch(() => {});
+
+    return () => {
+      isMountedRef.current = false;
+      fadeAnimRef.current?.stop();
+      fadeAnimRef.current = null;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const revealListOnce = useCallback(() => {
+    if (hasAnimatedInitialRevealRef.current) {
+      return;
+    }
+    hasAnimatedInitialRevealRef.current = true;
+
+    if (reduceMotionRef.current) {
+      listOpacity.setValue(1);
+      return;
+    }
+
+    fadeAnimRef.current?.stop();
+    listOpacity.setValue(0);
+    const anim = Animated.timing(listOpacity, {
+      toValue: 1,
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    fadeAnimRef.current = anim;
+    anim.start();
+  }, [listOpacity]);
+
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2500);
-  };
+    toastTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        setToastMessage(null);
+      }
+    }, 2500);
+  }, []);
 
   const loadSavedGuides = useCallback(async () => {
+    const requestSeq = ++fetchSeqRef.current;
+    const startUid = getCurrentUserId();
+
+    // If user already has hydrated cache, show subtle background refresh without clearing visible list
+    const cached = getCachedSavedSolutions(startUid);
+    if (cached.hasLoaded && isMountedRef.current) {
+      setSavedGuides(cached.items);
+      setHasLoadedOnce(true);
+      setIsRefreshing(true);
+    }
+
     try {
-      setIsLoading(true);
       const items = await getSavedSolutions();
+      const endUid = getCurrentUserId();
+
+      // Drop stale responses, unmounted updates, or responses from a previous user
+      if (!isMountedRef.current) return;
+      if (requestSeq !== fetchSeqRef.current) return;
+      if (startUid && endUid && startUid !== endUid) return;
+
+      activeUidRef.current = endUid;
       setSavedGuides(items);
+      setHasLoadedOnce(true);
+      revealListOnce();
     } catch (err: any) {
       console.warn('[SaveScreen] Failed to load saved guides:', err?.message || err);
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && requestSeq === fetchSeqRef.current) {
+        setIsRefreshing(false);
+      }
     }
-  }, []);
+  }, [revealListOnce]);
+
+  // Isolate user data immediately if Firebase Authentication user changes while mounted
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!isMountedRef.current) return;
+      const nextUid = user?.uid ?? null;
+      if (nextUid !== activeUidRef.current) {
+        activeUidRef.current = nextUid;
+        fetchSeqRef.current += 1;
+        const nextCache = getCachedSavedSolutions(nextUid);
+        setSavedGuides(nextCache.items);
+        setHasLoadedOnce(nextCache.hasLoaded);
+        hasAnimatedInitialRevealRef.current = nextCache.hasLoaded;
+        listOpacity.setValue(nextCache.hasLoaded ? 1 : 0);
+        if (nextUid) {
+          loadSavedGuides();
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, [listOpacity, loadSavedGuides]);
 
   useFocusEffect(
     useCallback(() => {
@@ -115,6 +232,15 @@ export default function SaveScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           Save List
         </Text>
+        <View style={styles.headerRefreshSlot}>
+          {isRefreshing && hasLoadedOnce && (
+            <ActivityIndicator
+              size="small"
+              color={FigmaColors.primary}
+              accessibilityLabel="Refreshing saved guides"
+            />
+          )}
+        </View>
       </View>
 
       <ScrollView
@@ -126,10 +252,26 @@ export default function SaveScreen() {
           Track your ongoing fixes, checklists, and saved AI guides.
         </Text>
 
-        {isLoading && savedGuides.length === 0 ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={FigmaColors.primary} />
-            <Text style={styles.loadingText}>Loading saved guides...</Text>
+        {!hasLoadedOnce && savedGuides.length === 0 ? (
+          <View style={styles.guidesList} accessibilityLabel="Loading saved guides">
+            {SKELETON_CARD_IDS.map((skeletonId) => (
+              <View key={skeletonId} style={styles.guideCard}>
+                <View style={styles.cardMainPressable}>
+                  <View style={[styles.thumbnailWrapper, styles.skeletonBox]} />
+                  <View style={styles.cardInfo}>
+                    <View style={styles.skeletonTitleLine} />
+                    <View style={styles.skeletonTitleLineShort} />
+                    <View style={styles.badgesRow}>
+                      <View style={styles.skeletonBadge} />
+                      <View style={styles.skeletonBadgeSmall} />
+                    </View>
+                    <View style={styles.progressContainer}>
+                      <View style={styles.progressBarTrack} />
+                    </View>
+                  </View>
+                </View>
+              </View>
+            ))}
           </View>
         ) : savedGuides.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -150,7 +292,7 @@ export default function SaveScreen() {
             </Pressable>
           </View>
         ) : (
-          <View style={styles.guidesList}>
+          <Animated.View style={[styles.guidesList, { opacity: listOpacity }]}>
             {savedGuides.map((guide) => (
               <View key={guide.id} style={styles.guideCard}>
                 {/* Main Card Clickable Body */}
@@ -221,7 +363,7 @@ export default function SaveScreen() {
                 </Pressable>
               </View>
             ))}
-          </View>
+          </Animated.View>
         )}
       </ScrollView>
 
@@ -325,6 +467,13 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: FigmaColors.text,
     letterSpacing: -0.4,
+  },
+  headerRefreshSlot: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   headerSubtext: {
     fontSize: 13,
@@ -453,16 +602,34 @@ const styles = StyleSheet.create({
     color: FigmaColors.textMuted,
     textAlign: 'right',
   },
-  loadingContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 80,
-    gap: 12,
+  skeletonBox: {
+    backgroundColor: '#E8F0F0',
+    borderColor: '#E2EBEA',
   },
-  loadingText: {
-    fontSize: 14,
-    color: FigmaColors.textSecondary,
-    fontWeight: '600',
+  skeletonTitleLine: {
+    height: 14,
+    width: '82%',
+    borderRadius: 7,
+    backgroundColor: '#E8F0F0',
+    marginBottom: 6,
+  },
+  skeletonTitleLineShort: {
+    height: 14,
+    width: '52%',
+    borderRadius: 7,
+    backgroundColor: '#EEF4F4',
+  },
+  skeletonBadge: {
+    height: 20,
+    width: 56,
+    borderRadius: 8,
+    backgroundColor: '#EBF2F2',
+  },
+  skeletonBadgeSmall: {
+    height: 20,
+    width: 48,
+    borderRadius: 8,
+    backgroundColor: '#E3F2F1',
   },
   emptyContainer: {
     alignItems: 'center',
