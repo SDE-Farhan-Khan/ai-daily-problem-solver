@@ -1,5 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
   View,
   Text,
   StyleSheet,
@@ -112,6 +115,82 @@ export default function HomeScreen() {
   const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+
+  // Native-driver touch feedback for the Fix Household Problems card only
+  const [householdCardScale] = useState(() => new Animated.Value(1));
+  const householdAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useRef(false);
+  const lastHouseholdTapRef = useRef(0);
+
+  useEffect(() => {
+    let mounted = true;
+
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) {
+          reduceMotionRef.current = Boolean(enabled);
+        }
+      })
+      .catch(() => {});
+
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      (enabled) => {
+        if (mounted) {
+          reduceMotionRef.current = Boolean(enabled);
+        }
+      }
+    );
+
+    return () => {
+      mounted = false;
+      subscription?.remove();
+      householdAnimRef.current?.stop();
+      householdAnimRef.current = null;
+    };
+  }, []);
+
+  const handleHouseholdPressIn = useCallback(() => {
+    if (reduceMotionRef.current) return;
+    householdAnimRef.current?.stop();
+    const anim = Animated.timing(householdCardScale, {
+      toValue: 0.97,
+      duration: 100,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    householdAnimRef.current = anim;
+    anim.start();
+  }, [householdCardScale]);
+
+  const handleHouseholdPressOut = useCallback(() => {
+    householdAnimRef.current?.stop();
+    if (reduceMotionRef.current) {
+      householdCardScale.setValue(1);
+      return;
+    }
+    const anim = Animated.timing(householdCardScale, {
+      toValue: 1,
+      duration: 150,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    householdAnimRef.current = anim;
+    anim.start();
+  }, [householdCardScale]);
+
+  const handleHouseholdCardPress = useCallback(() => {
+    const now = Date.now();
+    if (now - lastHouseholdTapRef.current < 400) {
+      return;
+    }
+    lastHouseholdTapRef.current = now;
+    Keyboard.dismiss();
+    router.navigate({
+      pathname: '/ask-ai',
+      params: { initialCategory: 'Fix Household Problems', initialPrompt: '' },
+    });
+  }, [router]);
 
   const searchQueryRef = useRef(searchQuery);
   const isSearchFocusedRef = useRef(isSearchFocused);
@@ -404,22 +483,35 @@ export default function HomeScreen() {
 
           <View style={styles.gridContainer} focusable={false}>
             {/* Card 1: Fix Household Problems */}
-            <Pressable
-              onPress={() => handleCardPress('Fix Household Problems')}
-              style={({ pressed }) => [styles.guideCard, pressed && styles.pressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Fix Household Problems"
-              focusable={false}
+            <Animated.View
+              style={[
+                styles.householdCardSlot,
+                { transform: [{ scale: householdCardScale }] },
+              ]}
             >
-              <View style={styles.illustrationWrapper}>
-                <Image
-                  source={require('@/assets/illustrations/household.png')}
-                  style={styles.cardIllustration}
-                  resizeMode="contain"
-                />
-              </View>
-              <Text style={styles.cardTitle}>Fix Household{'\n'}Problems</Text>
-            </Pressable>
+              <Pressable
+                onPress={handleHouseholdCardPress}
+                onPressIn={handleHouseholdPressIn}
+                onPressOut={handleHouseholdPressOut}
+                style={({ pressed }) => [
+                  styles.guideCard,
+                  styles.householdCardFill,
+                  pressed && styles.householdCardPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Fix Household Problems"
+                focusable={false}
+              >
+                <View style={styles.illustrationWrapper}>
+                  <Image
+                    source={require('@/assets/illustrations/household.png')}
+                    style={styles.cardIllustration}
+                    resizeMode="contain"
+                  />
+                </View>
+                <Text style={styles.cardTitle}>Fix Household{'\n'}Problems</Text>
+              </Pressable>
+            </Animated.View>
 
             {/* Card 2: Fix Tech Issues */}
             <Pressable
@@ -759,5 +851,14 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.82,
     transform: [{ scale: 0.98 }],
+  },
+  householdCardSlot: {
+    width: '47.5%',
+  },
+  householdCardFill: {
+    width: '100%',
+  },
+  householdCardPressed: {
+    opacity: 0.92,
   },
 });
