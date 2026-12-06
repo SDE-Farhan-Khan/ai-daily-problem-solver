@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, Shadows } from '@/constants/theme';
+import ScalePressable from '@/components/scale-pressable';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -105,7 +106,10 @@ export default function SettingsScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Upgrade to Pro Gradient Banner Card (Figma Reference — entire card opens Unlock Pro) */}
-        <Pressable
+        <ScalePressable
+          containerStyle={styles.fullWidthSlot}
+          scaleTo={0.98}
+          cooldownMs={400}
           onPress={handleOpenUpgrade}
           style={({ pressed }) => [
             styles.upgradeBannerCard,
@@ -132,7 +136,7 @@ export default function SettingsScreen() {
           >
             <Text style={styles.upgradeButtonText}>Upgrade</Text>
           </View>
-        </Pressable>
+        </ScalePressable>
 
         {/* Section: App Preferences */}
         <Text style={styles.sectionHeader}>App Preferences</Text>
@@ -191,7 +195,10 @@ export default function SettingsScreen() {
 
         {/* Group 2: Report a Problem (Standalone White Card per Figma) */}
         <View style={styles.preferenceGroupCard}>
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.fullWidthSlot}
+            scaleTo={0.98}
+            cooldownMs={400}
             onPress={() => router.push('/report-problem')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -206,13 +213,16 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
-          </Pressable>
+          </ScalePressable>
         </View>
 
         {/* Group 3: Terms of Service + Privacy Policy + About App */}
         <View style={styles.preferenceGroupCard}>
           {/* Row 4: Terms of Service */}
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.fullWidthSlot}
+            scaleTo={0.98}
+            cooldownMs={400}
             onPress={() => router.push('/terms')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -227,12 +237,15 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
-          </Pressable>
+          </ScalePressable>
 
           <View style={styles.rowDivider} />
 
           {/* Row 5: Privacy Policy */}
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.fullWidthSlot}
+            scaleTo={0.98}
+            cooldownMs={400}
             onPress={() => router.push('/privacy')}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -247,7 +260,7 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
-          </Pressable>
+          </ScalePressable>
 
           <View style={styles.rowDivider} />
 
@@ -591,6 +604,9 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
+  },
+  fullWidthSlot: {
+    width: '100%',
   },
   pressed: {
     opacity: 0.82,

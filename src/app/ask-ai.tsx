@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  AccessibilityInfo,
   View,
   Text,
   StyleSheet,
@@ -8,9 +9,13 @@ import {
   Pressable,
   Modal,
   Platform,
+  Keyboard,
   KeyboardAvoidingView,
+  LayoutAnimation,
   Animated,
+  Easing,
   Alert,
+  UIManager,
   useWindowDimensions,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
@@ -31,9 +36,87 @@ import { useNetworkConnectivity } from '@/services/network-service';
 import { setLatestImageUri } from '@/services/solution-store';
 import { persistAttachedImage } from '@/services/image-persistence-service';
 import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
+import ScalePressable from '@/components/scale-pressable';
+
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
+
+interface AnimatedChoicePillProps {
+  label: string;
+  isSelected: boolean;
+  reduceMotion: boolean;
+  onPress: () => void;
+}
+
+function AnimatedChoicePill({
+  label,
+  isSelected,
+  reduceMotion,
+  onPress,
+}: AnimatedChoicePillProps) {
+  const [selectAnim] = useState(() => new Animated.Value(isSelected ? 1 : 0));
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  useEffect(() => {
+    animRef.current?.stop();
+    if (reduceMotion) {
+      selectAnim.setValue(isSelected ? 1 : 0);
+      return;
+    }
+    const anim = Animated.timing(selectAnim, {
+      toValue: isSelected ? 1 : 0,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    animRef.current = anim;
+    anim.start();
+    return () => {
+      anim.stop();
+    };
+  }, [isSelected, reduceMotion, selectAnim]);
+
+  const backgroundColor = selectAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#FFFFFF', '#1BAA9C'],
+  });
+  const borderColor = selectAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['#DFE3E4', '#1BAA9C'],
+  });
+
+  return (
+    <ScalePressable
+      scaleTo={0.96}
+      pressInDuration={90}
+      pressOutDuration={150}
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: isSelected, checked: isSelected }}
+      accessibilityLabel={label}
+    >
+      <Animated.View
+        style={[
+          styles.choicePill,
+          { backgroundColor, borderColor },
+        ]}
+      >
+        <Text
+          style={[
+            styles.choicePillText,
+            isSelected && styles.choicePillTextActive,
+          ]}
+        >
+          {label}
+        </Text>
+      </Animated.View>
+    </ScalePressable>
+  );
+}
 
 const DEFAULT_PROMPT_PLACEHOLDER =
   "My Dishwasher leaves white spots on all my dishes and glasses. The spots are hard to remove and make everything look cloudy. I've tried...";
@@ -86,6 +169,13 @@ export default function AskAIScreen() {
   const [selectedOutput, setSelectedOutput] = useState<OutputOption>('Steps');
   const [isOptionsExpanded, setIsOptionsExpanded] = useState(true);
   const [isInternetSearch, setIsInternetSearch] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [reduceMotion, setReduceMotion] = useState(false);
+
+  // Refs for stable focus, toast cleanup, and duplicate-submit protection
+  const promptInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSubmitTimeRef = useRef(0);
 
   // Audio recorder for native Android / mobile
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -101,11 +191,69 @@ export default function AskAIScreen() {
   const [liveTranscript, setLiveTranscript] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Soundwave animation mock for voice modal
-  const waveAnim = useRef(new Animated.Value(1)).current;
+  // Built-in React Native Animated values (React Compiler safe)
+  const [waveAnim] = useState(() => new Animated.Value(1));
+  const [optionsChevronAnim] = useState(() => new Animated.Value(1));
+  const [optionsOpacityAnim] = useState(() => new Animated.Value(1));
+  const [webSearchColorAnim] = useState(() => new Animated.Value(0));
+  const [photoPreviewAnim] = useState(() => new Animated.Value(0));
+
+  // Track Android Reduce Motion & soft keyboard height cleanly
+  useEffect(() => {
+    let mounted = true;
+
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) {
+          setReduceMotion(Boolean(enabled));
+        }
+      })
+      .catch(() => {});
+
+    const motionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      if (mounted) {
+        setReduceMotion(Boolean(enabled));
+      }
+    });
+
+    const showEvent = Platform.OS === 'android' ? 'keyboardDidShow' : 'keyboardWillShow';
+    const hideEvent = Platform.OS === 'android' ? 'keyboardDidHide' : 'keyboardWillHide';
+    const kbShowSub = Keyboard.addListener(showEvent, (event) => {
+      if (mounted) {
+        setKeyboardHeight(event.endCoordinates?.height ?? 0);
+      }
+    });
+    const kbHideSub = Keyboard.addListener(hideEvent, () => {
+      if (mounted) {
+        setKeyboardHeight(0);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      motionSub?.remove();
+      kbShowSub.remove();
+      kbHideSub.remove();
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Real-time network connectivity hook
   const { isOnline, isAirplaneMode, isVerifying, verifyConnection } = useNetworkConnectivity();
+
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(msg);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2800);
+  }, []);
 
   // If device loses connectivity while Web Search was on, safely turn it off
   useEffect(() => {
@@ -113,7 +261,44 @@ export default function AskAIScreen() {
       setIsInternetSearch(false);
       showToast('Device went offline. Live Web Search turned off.');
     }
-  }, [isOnline, isInternetSearch]);
+  }, [isOnline, isInternetSearch, showToast]);
+
+  // Smooth Web Search active-state color transition (180ms)
+  useEffect(() => {
+    if (reduceMotion) {
+      webSearchColorAnim.setValue(isInternetSearch ? 1 : 0);
+      return;
+    }
+    const anim = Animated.timing(webSearchColorAnim, {
+      toValue: isInternetSearch ? 1 : 0,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [isInternetSearch, reduceMotion, webSearchColorAnim]);
+
+  // Subtle fade-in (180ms) when an image preview is attached
+  useEffect(() => {
+    if (!attachedImage) {
+      photoPreviewAnim.setValue(0);
+      return;
+    }
+    if (reduceMotion) {
+      photoPreviewAnim.setValue(1);
+      return;
+    }
+    photoPreviewAnim.setValue(0);
+    const anim = Animated.timing(photoPreviewAnim, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [attachedImage, reduceMotion, photoPreviewAnim]);
 
   const lastAppliedPromptRef = useRef<string | null>(null);
   const inputPlaceholder = getCategoryPlaceholder(params.initialCategory);
@@ -139,7 +324,7 @@ export default function AskAIScreen() {
   }, []);
 
   useEffect(() => {
-    if (isListening) {
+    if (isListening && !reduceMotion) {
       const loop = Animated.loop(
         Animated.sequence([
           Animated.timing(waveAnim, { toValue: 1.4, duration: 400, useNativeDriver: true }),
@@ -152,12 +337,58 @@ export default function AskAIScreen() {
     } else {
       waveAnim.setValue(1);
     }
-  }, [isListening, waveAnim]);
+  }, [isListening, reduceMotion, waveAnim]);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2800);
-  };
+  const handleToggleOptions = useCallback(() => {
+    const nextExpanded = !isOptionsExpanded;
+
+    if (!reduceMotion) {
+      LayoutAnimation.configureNext({
+        duration: 220,
+        create: {
+          type: LayoutAnimation.Types.easeInEaseOut,
+          property: LayoutAnimation.Properties.opacity,
+        },
+        update: {
+          type: LayoutAnimation.Types.easeInEaseOut,
+        },
+        delete: {
+          type: LayoutAnimation.Types.easeInEaseOut,
+          property: LayoutAnimation.Properties.opacity,
+        },
+      });
+    }
+
+    setIsOptionsExpanded(nextExpanded);
+
+    optionsChevronAnim.stopAnimation();
+    optionsOpacityAnim.stopAnimation();
+
+    if (reduceMotion) {
+      optionsChevronAnim.setValue(nextExpanded ? 1 : 0);
+      optionsOpacityAnim.setValue(nextExpanded ? 1 : 0);
+      return;
+    }
+
+    Animated.parallel([
+      Animated.timing(optionsChevronAnim, {
+        toValue: nextExpanded ? 1 : 0,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(optionsOpacityAnim, {
+        toValue: nextExpanded ? 1 : 0,
+        duration: 200,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [isOptionsExpanded, reduceMotion, optionsChevronAnim, optionsOpacityAnim]);
+
+  const handleClearPrompt = useCallback(() => {
+    setPrompt('');
+  }, []);
 
   const handleOpenCamera = async () => {
     try {
@@ -384,6 +615,11 @@ export default function AskAIScreen() {
   };
 
   const handleGetSolution = () => {
+    const now = Date.now();
+    if (now - lastSubmitTimeRef.current < 500) {
+      return;
+    }
+
     if (!prompt.trim()) {
       showToast('Fill the Required Field');
       return;
@@ -394,6 +630,9 @@ export default function AskAIScreen() {
       setIsOfflineModalVisible(true);
       return;
     }
+
+    lastSubmitTimeRef.current = now;
+    Keyboard.dismiss();
 
     // Cache the pristine persistent image URI in solution-store before navigation
     setLatestImageUri(attachedImage || null);
@@ -412,6 +651,21 @@ export default function AskAIScreen() {
     });
   };
 
+  const chevronRotate = optionsChevronAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '180deg'],
+  });
+
+  const webSearchBackgroundColor = !isOnline
+    ? '#F5F7F8'
+    : webSearchColorAnim.interpolate({
+        inputRange: [0, 1],
+        outputRange: ['#F2F3F3', '#1BAA9C'],
+      });
+
+  const dynamicBottomPadding =
+    keyboardHeight > 0 ? Math.min(keyboardHeight, 260) + 24 : bottomClearance;
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView
@@ -424,11 +678,12 @@ export default function AskAIScreen() {
             styles.scrollContent,
             {
               paddingHorizontal: isCompactWidth ? 14 : 16,
-              paddingBottom: bottomClearance,
+              paddingBottom: dynamicBottomPadding,
             },
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="none"
         >
           {/* Header */}
           <View style={styles.header}>
@@ -465,20 +720,27 @@ export default function AskAIScreen() {
 
           {/* Main Card */}
           <View style={[styles.mainCard, isCompactWidth && styles.mainCardCompact]}>
-            {/* Multiline Prompt Input */}
-            <TextInput
-              style={[
-                styles.textArea,
-                { minHeight: isCompactHeight ? 94 : 116 },
-              ]}
-              placeholder={inputPlaceholder}
-              placeholderTextColor="#7A8082"
-              multiline
-              numberOfLines={5}
-              value={prompt}
-              onChangeText={setPrompt}
-              textAlignVertical="top"
-            />
+            {/* Multiline Prompt Input (First-tap reliable focus without layout jumps) */}
+            <Pressable
+              onPress={() => promptInputRef.current?.focus()}
+              accessible={false}
+            >
+              <TextInput
+                ref={promptInputRef}
+                style={[
+                  styles.textArea,
+                  { minHeight: isCompactHeight ? 94 : 116 },
+                ]}
+                placeholder={inputPlaceholder}
+                placeholderTextColor="#7A8082"
+                multiline
+                numberOfLines={5}
+                value={prompt}
+                onChangeText={setPrompt}
+                blurOnSubmit={false}
+                textAlignVertical="top"
+              />
+            </Pressable>
 
             {/* Thin Horizontal Separator */}
             <View style={styles.divider} />
@@ -490,21 +752,28 @@ export default function AskAIScreen() {
                 { columnGap: isCompactWidth ? 10 : 14 },
               ]}
             >
-              <Pressable
+              <ScalePressable
+                scaleTo={0.97}
+                cooldownMs={350}
                 onPress={handleOpenVoice}
-                style={({ pressed }) => [styles.actionIconButton, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.actionIconButton,
+                  pressed && styles.touchPressedOpacity,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Speak problem"
               >
                 <Ionicons name="mic-outline" size={22} color="#4B5252" />
-              </Pressable>
+              </ScalePressable>
 
-              <Pressable
+              <ScalePressable
+                scaleTo={0.97}
+                cooldownMs={350}
                 onPress={() => setIsPhotoModalVisible(true)}
                 style={({ pressed }) => [
                   styles.actionIconButton,
                   attachedImage && styles.actionIconButtonActive,
-                  pressed && styles.pressed,
+                  pressed && styles.touchPressedOpacity,
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel="Attach photo options"
@@ -514,10 +783,11 @@ export default function AskAIScreen() {
                   size={22}
                   color={attachedImage ? '#1BAA9C' : '#4B5252'}
                 />
-              </Pressable>
+              </ScalePressable>
 
               {/* Web / Internet Search Toggle (Icon-Only) */}
-              <Pressable
+              <ScalePressable
+                scaleTo={0.97}
                 onPress={() => {
                   if (!isOnline) {
                     showToast('You are currently offline. Connect to the internet to enable Web Search.');
@@ -532,12 +802,7 @@ export default function AskAIScreen() {
                       : 'Live Web Search disabled (Standard AI)'
                   );
                 }}
-                style={({ pressed }) => [
-                  styles.webSearchButton,
-                  isInternetSearch && styles.webSearchButtonActive,
-                  !isOnline && styles.webSearchButtonOffline,
-                  pressed && styles.pressed,
-                ]}
+                style={({ pressed }) => [pressed && styles.touchPressedOpacity]}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isInternetSearch }}
                 accessibilityLabel={
@@ -548,21 +813,44 @@ export default function AskAIScreen() {
                       : 'Web Search: Off. Tap to turn on'
                 }
               >
-                <Ionicons
-                  name={isInternetSearch ? 'globe' : 'globe-outline'}
-                  size={22}
-                  color={!isOnline ? FigmaColors.textMuted : isInternetSearch ? '#FFFFFF' : '#4B5252'}
-                />
-              </Pressable>
+                <Animated.View
+                  style={[
+                    styles.webSearchButton,
+                    isInternetSearch && styles.webSearchButtonShadow,
+                    !isOnline && styles.webSearchButtonOffline,
+                    { backgroundColor: webSearchBackgroundColor },
+                  ]}
+                >
+                  <Ionicons
+                    name={isInternetSearch ? 'globe' : 'globe-outline'}
+                    size={22}
+                    color={!isOnline ? FigmaColors.textMuted : isInternetSearch ? '#FFFFFF' : '#4B5252'}
+                  />
+                </Animated.View>
+              </ScalePressable>
 
-              {/* Attached Photo Thumbnail inline on the action row */}
+              {/* Attached Photo Thumbnail inline on the action row (180ms subtle fade-in) */}
               {attachedImage && (
-                <View style={styles.imagePreviewWrapper}>
+                <Animated.View
+                  style={[
+                    styles.imagePreviewWrapper,
+                    {
+                      opacity: photoPreviewAnim,
+                      transform: [
+                        {
+                          scale: photoPreviewAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.94, 1],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
+                >
                   <ExpoImage
                     source={{ uri: attachedImage }}
                     style={styles.imagePreview}
                     contentFit="cover"
-                    transition={200}
                   />
                   <Pressable
                     onPress={handleRemovePhoto}
@@ -573,64 +861,61 @@ export default function AskAIScreen() {
                   >
                     <Ionicons name="close" size={11} color="#FFFFFF" />
                   </Pressable>
-                </View>
+                </Animated.View>
               )}
 
               {prompt.length > 0 && (
-                <Pressable
-                  onPress={() => setPrompt('')}
-                  style={({ pressed }) => [styles.clearPromptButton, pressed && styles.pressed]}
+                <ScalePressable
+                  containerStyle={styles.clearPromptSlot}
+                  scaleTo={0.96}
+                  onPress={handleClearPrompt}
+                  style={({ pressed }) => [
+                    styles.clearPromptButton,
+                    pressed && styles.touchPressedOpacity,
+                  ]}
                   hitSlop={6}
                   accessibilityRole="button"
                   accessibilityLabel="Clear input prompt"
                 >
                   <Text style={styles.clearPromptText}>Clear</Text>
-                </Pressable>
+                </ScalePressable>
               )}
             </View>
 
             {/* Collapsible Output Options */}
             <View style={styles.optionsSection}>
               <Pressable
-                onPress={() => setIsOptionsExpanded(!isOptionsExpanded)}
-                style={styles.optionsHeader}
+                onPress={handleToggleOptions}
+                style={({ pressed }) => [styles.optionsHeader, pressed && styles.touchPressedOpacity]}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isOptionsExpanded }}
+                accessibilityLabel="Output Options"
               >
                 <Text style={styles.optionsTitle}>Output Options</Text>
-                <Ionicons
-                  name={isOptionsExpanded ? 'chevron-up' : 'chevron-down'}
-                  size={18}
-                  color={FigmaColors.text}
-                />
+                <Animated.View style={{ transform: [{ rotate: chevronRotate }] }}>
+                  <Ionicons
+                    name="chevron-down"
+                    size={18}
+                    color={FigmaColors.text}
+                  />
+                </Animated.View>
               </Pressable>
 
               {isOptionsExpanded && (
-                <View style={styles.optionsBody}>
+                <Animated.View style={[styles.optionsBody, { opacity: optionsOpacityAnim }]}>
                   {/* Tone Selector */}
                   <View style={styles.optionGroup}>
                     <Text style={styles.optionGroupLabel}>Tone</Text>
                     <View style={styles.pillsRow}>
-                      {(['Simple', 'Detailed', 'Expert'] as ToneOption[]).map((tone) => {
-                        const isSelected = selectedTone === tone;
-                        return (
-                          <Pressable
-                            key={tone}
-                            onPress={() => setSelectedTone(tone)}
-                            style={[
-                              styles.choicePill,
-                              isSelected && styles.choicePillActive,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.choicePillText,
-                                isSelected && styles.choicePillTextActive,
-                              ]}
-                            >
-                              {tone}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
+                      {(['Simple', 'Detailed', 'Expert'] as ToneOption[]).map((tone) => (
+                        <AnimatedChoicePill
+                          key={tone}
+                          label={tone}
+                          isSelected={selectedTone === tone}
+                          reduceMotion={reduceMotion}
+                          onPress={() => setSelectedTone(tone)}
+                        />
+                      ))}
                     </View>
                   </View>
 
@@ -638,28 +923,15 @@ export default function AskAIScreen() {
                   <View style={styles.optionGroup}>
                     <Text style={styles.optionGroupLabel}>Output</Text>
                     <View style={styles.pillsRow}>
-                      {(['Steps', 'Checklist', 'Other'] as OutputOption[]).map((format) => {
-                        const isSelected = selectedOutput === format;
-                        return (
-                          <Pressable
-                            key={format}
-                            onPress={() => setSelectedOutput(format)}
-                            style={[
-                              styles.choicePill,
-                              isSelected && styles.choicePillActive,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.choicePillText,
-                                isSelected && styles.choicePillTextActive,
-                              ]}
-                            >
-                              {format}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
+                      {(['Steps', 'Checklist', 'Other'] as OutputOption[]).map((format) => (
+                        <AnimatedChoicePill
+                          key={format}
+                          label={format}
+                          isSelected={selectedOutput === format}
+                          reduceMotion={reduceMotion}
+                          onPress={() => setSelectedOutput(format)}
+                        />
+                      ))}
                     </View>
                   </View>
 
@@ -676,16 +948,19 @@ export default function AskAIScreen() {
                     </View>
                     <Ionicons name="chevron-forward" size={15} color="#1BAA9C" />
                   </Pressable>
-                </View>
+                </Animated.View>
               )}
             </View>
 
             {/* Primary CTA Button -> Compact Centered Horizontal Gradient Button */}
-            <Pressable
+            <ScalePressable
+              containerStyle={styles.submitButtonSlot}
+              scaleTo={0.97}
+              cooldownMs={400}
               onPress={handleGetSolution}
               style={({ pressed }) => [
                 styles.submitButton,
-                pressed && styles.pressed,
+                pressed && styles.touchPressedOpacity,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Get AI Solution"
@@ -696,7 +971,7 @@ export default function AskAIScreen() {
                 contentFit="contain"
               />
               <Text style={styles.submitButtonText}>Get AI Solution</Text>
-            </Pressable>
+            </ScalePressable>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -1133,12 +1408,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#1BAA9C',
     ...Shadows.card,
   },
+  webSearchButtonShadow: {
+    ...Shadows.card,
+  },
   webSearchButtonOffline: {
     backgroundColor: '#F5F7F8',
     opacity: 0.75,
   },
-  clearPromptButton: {
+  clearPromptSlot: {
     marginLeft: 'auto',
+  },
+  clearPromptButton: {
     height: 32,
     paddingHorizontal: 10,
     borderRadius: 9,
@@ -1555,5 +1835,11 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.84,
     transform: [{ scale: 0.98 }],
+  },
+  submitButtonSlot: {
+    alignSelf: 'center',
+  },
+  touchPressedOpacity: {
+    opacity: 0.92,
   },
 });
