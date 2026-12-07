@@ -8,6 +8,7 @@ import {
   deleteConversation,
   getCachedConversations,
   getConversations,
+  isConversationsCacheFresh,
 } from '@/services/history-service';
 import { setLatestImageUri, setLatestSolution } from '@/services/solution-store';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,6 +31,31 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const SKELETON_CARD_IDS = ['hsk-1', 'hsk-2', 'hsk-3'] as const;
+const HISTORY_FRESH_WINDOW_MS = 5000;
+
+function areHistoryListsEqual(
+  prev: ConversationHistoryItem[],
+  next: ConversationHistoryItem[]
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.query !== b.query ||
+      a.date !== b.date ||
+      a.tone !== b.tone ||
+      a.format !== b.format ||
+      Boolean(a.solution?.isInternetSearch) !== Boolean(b.solution?.isInternetSearch) ||
+      (a.solution?.steps?.length ?? 0) !== (b.solution?.steps?.length ?? 0)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export default function HistoryScreen() {
   const router = useRouter();
@@ -129,37 +155,46 @@ export default function HistoryScreen() {
     anim.start();
   }, [listOpacity, reduceMotionRef]);
 
-  const loadHistory = useCallback(async () => {
-    const requestSeq = ++fetchSeqRef.current;
-    const startUid = getCurrentUserId();
+  const loadHistory = useCallback(
+    async (forceRefresh = false) => {
+      const requestSeq = ++fetchSeqRef.current;
+      const startUid = getCurrentUserId();
 
-    const cached = getCachedConversations(startUid);
-    if (cached.hasLoaded && isMountedRef.current) {
-      setHistoryItems(cached.items);
-      setHasLoadedOnce(true);
-      setIsRefreshing(true);
-    }
+      const cached = getCachedConversations(startUid);
+      if (cached.hasLoaded && isMountedRef.current) {
+        setHistoryItems((prev) => (areHistoryListsEqual(prev, cached.items) ? prev : cached.items));
+        setHasLoadedOnce(true);
 
-    try {
-      const items = await getConversations();
-      const endUid = getCurrentUserId();
-
-      if (!isMountedRef.current) return;
-      if (requestSeq !== fetchSeqRef.current) return;
-      if (startUid && endUid && startUid !== endUid) return;
-
-      activeUidRef.current = endUid;
-      setHistoryItems(items);
-      setHasLoadedOnce(true);
-      revealListOnce();
-    } catch (err: any) {
-      console.warn('[HistoryScreen] Failed to load history:', err?.message || err);
-    } finally {
-      if (isMountedRef.current && requestSeq === fetchSeqRef.current) {
-        setIsRefreshing(false);
+        // Skip redundant Firestore reads on rapid revisits when cache is still fresh
+        if (!forceRefresh && isConversationsCacheFresh(startUid, HISTORY_FRESH_WINDOW_MS)) {
+          setIsRefreshing(false);
+          return;
+        }
+        setIsRefreshing(true);
       }
-    }
-  }, [revealListOnce]);
+
+      try {
+        const items = await getConversations();
+        const endUid = getCurrentUserId();
+
+        if (!isMountedRef.current) return;
+        if (requestSeq !== fetchSeqRef.current) return;
+        if (startUid && endUid && startUid !== endUid) return;
+
+        activeUidRef.current = endUid;
+        setHistoryItems((prev) => (areHistoryListsEqual(prev, items) ? prev : items));
+        setHasLoadedOnce(true);
+        revealListOnce();
+      } catch (err: any) {
+        console.warn('[HistoryScreen] Failed to load history:', err?.message || err);
+      } finally {
+        if (isMountedRef.current && requestSeq === fetchSeqRef.current) {
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [revealListOnce]
+  );
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -168,13 +203,14 @@ export default function HistoryScreen() {
       if (nextUid !== activeUidRef.current) {
         activeUidRef.current = nextUid;
         fetchSeqRef.current += 1;
+        setIsRefreshing(false);
         const nextCache = getCachedConversations(nextUid);
         setHistoryItems(nextCache.items);
         setHasLoadedOnce(nextCache.hasLoaded);
         hasAnimatedInitialRevealRef.current = nextCache.hasLoaded;
         listOpacity.setValue(nextCache.hasLoaded ? 1 : 0);
         if (nextUid) {
-          loadHistory();
+          loadHistory(true);
         }
       }
     });
@@ -183,7 +219,7 @@ export default function HistoryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      loadHistory();
+      loadHistory(false);
     }, [loadHistory])
   );
 
@@ -233,7 +269,7 @@ export default function HistoryScreen() {
         await deleteConversation(targetId);
       } catch (err) {
         console.warn('[HistoryScreen] Delete single error:', err);
-        loadHistory();
+        loadHistory(true);
       }
     };
 
@@ -242,6 +278,12 @@ export default function HistoryScreen() {
       showToast('Delete Successfully');
       await persistRemoval();
       return;
+    }
+
+    // Flush any prior in-flight removal before animating the next one
+    if (removingId && removingId !== targetId) {
+      const prevRemovingId = removingId;
+      setHistoryItems((prev) => prev.filter((i) => i.id !== prevRemovingId));
     }
 
     setRemovingId(targetId);
@@ -256,8 +298,8 @@ export default function HistoryScreen() {
       useNativeDriver: true,
     });
     removeAnimRef.current = anim;
-    anim.start(() => {
-      if (!isMountedRef.current) return;
+    anim.start(({ finished }) => {
+      if (!isMountedRef.current || !finished) return;
       setHistoryItems((prev) => prev.filter((i) => i.id !== targetId));
       setRemovingId(null);
       removeAnim.setValue(1);
@@ -276,7 +318,7 @@ export default function HistoryScreen() {
       await deleteAllConversations();
     } catch (err) {
       console.warn('[HistoryScreen] Delete all error:', err);
-      loadHistory();
+      loadHistory(true);
     }
   };
 

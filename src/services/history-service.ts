@@ -40,51 +40,93 @@ export interface ConversationHistoryItem {
 // In-memory set to prevent duplicate consecutive saves for the same request
 const savedRequestIds = new Set<string>();
 
-// User-scoped in-memory session cache so History opens immediately on revisits
-// while silently refreshing Firestore in the background.
-let historyCacheUid: string | null = null;
-let historyCacheItems: ConversationHistoryItem[] = [];
-let historyCacheLoaded = false;
-
-let inFlightHistoryUid: string | null = null;
-let inFlightHistoryToken: symbol | null = null;
-let inFlightHistoryPromise: Promise<ConversationHistoryItem[]> | null = null;
-
-export function clearConversationsCache(): void {
-  historyCacheUid = null;
-  historyCacheItems = [];
-  historyCacheLoaded = false;
-  inFlightHistoryUid = null;
-  inFlightHistoryToken = null;
-  inFlightHistoryPromise = null;
+interface ConversationsSessionCache {
+  uid: string;
+  items: ConversationHistoryItem[];
+  hasLoaded: boolean;
+  lastFetchedAt: number;
 }
 
+// Session-memory cache strictly scoped to the active Firebase user UID
+// (reuses the same proven pattern as saved-solutions-service.ts)
+let sessionCache: ConversationsSessionCache | null = null;
+let inFlightFetch: {
+  uid: string;
+  token: symbol;
+  promise: Promise<ConversationHistoryItem[]>;
+} | null = null;
+let cacheMutationVersion = 0;
+
+/**
+ * Explicitly clears the in-memory conversation history cache.
+ */
+export function clearConversationsCache(): void {
+  cacheMutationVersion += 1;
+  sessionCache = null;
+  inFlightFetch = null;
+}
+
+/**
+ * Returns the last successfully loaded conversation history for the specified (or active) user.
+ * Never returns data belonging to a different user.
+ */
 export function getCachedConversations(uid?: string | null): {
   items: ConversationHistoryItem[];
   hasLoaded: boolean;
+  lastFetchedAt: number;
 } {
   const targetUid = uid ?? getCurrentUserId();
-  if (!targetUid || historyCacheUid !== targetUid || !historyCacheLoaded) {
-    return { items: [], hasLoaded: false };
+  if (!targetUid || !sessionCache || sessionCache.uid !== targetUid || !sessionCache.hasLoaded) {
+    return { items: [], hasLoaded: false, lastFetchedAt: 0 };
   }
-  return { items: historyCacheItems, hasLoaded: true };
+  return {
+    items: [...sessionCache.items],
+    hasLoaded: sessionCache.hasLoaded,
+    lastFetchedAt: sessionCache.lastFetchedAt,
+  };
 }
 
-function setConversationsCache(uid: string, items: ConversationHistoryItem[]): void {
+/**
+ * Returns true if the current user's session cache was fetched from Firestore
+ * within maxAgeMs, avoiding redundant Firestore reads on rapid screen revisits.
+ */
+export function isConversationsCacheFresh(uid?: string | null, maxAgeMs = 5000): boolean {
+  const targetUid = uid ?? getCurrentUserId();
+  if (!targetUid || !sessionCache || sessionCache.uid !== targetUid || !sessionCache.hasLoaded) {
+    return false;
+  }
+  return Date.now() - sessionCache.lastFetchedAt < maxAgeMs;
+}
+
+function setConversationsCache(
+  uid: string,
+  items: ConversationHistoryItem[],
+  lastFetchedAt = Date.now()
+): void {
   const activeUid = getCurrentUserId();
   if (activeUid && activeUid !== uid) {
     return;
   }
-  historyCacheUid = uid;
-  historyCacheItems = items;
-  historyCacheLoaded = true;
+  sessionCache = {
+    uid,
+    items: [...items],
+    hasLoaded: true,
+    lastFetchedAt,
+  };
 }
 
-// Automatically isolate cached history whenever Firebase Authentication user changes
+// Automatically clear/segregate cached data whenever the authenticated user changes or signs out
 onAuthStateChanged(auth, (user) => {
   const nextUid = user?.uid ?? null;
-  if (historyCacheUid !== nextUid) {
-    clearConversationsCache();
+  if (sessionCache && sessionCache.uid !== nextUid) {
+    sessionCache = null;
+    savedRequestIds.clear();
+    cacheMutationVersion += 1;
+  }
+  if (inFlightFetch && inFlightFetch.uid !== nextUid) {
+    inFlightFetch = null;
+  }
+  if (!nextUid) {
     savedRequestIds.clear();
   }
 });
@@ -168,8 +210,9 @@ export async function saveConversation(solution: SolutionResponse): Promise<void
 
     await setDoc(conversationRef, conversationData, { merge: true });
 
-    // Keep user-scoped session cache in sync immediately
-    if (historyCacheUid === uid && historyCacheLoaded) {
+    // Keep user-scoped session cache in sync immediately if already hydrated for this user
+    cacheMutationVersion += 1;
+    if (sessionCache && sessionCache.uid === uid && sessionCache.hasLoaded) {
       const nextItem: ConversationHistoryItem = {
         id: solution.requestId,
         userId: uid,
@@ -180,8 +223,8 @@ export async function saveConversation(solution: SolutionResponse): Promise<void
         solution: sanitizedSolution as SolutionResponse,
         createdAt: conversationData.clientTimestamp,
       };
-      const filtered = historyCacheItems.filter((item) => item.id !== nextItem.id);
-      setConversationsCache(uid, [nextItem, ...filtered]);
+      const filtered = sessionCache.items.filter((item) => item.id !== nextItem.id);
+      setConversationsCache(uid, [nextItem, ...filtered], sessionCache.lastFetchedAt);
     }
   } catch (error: any) {
     savedRequestIds.delete(solution.requestId);
@@ -192,23 +235,26 @@ export async function saveConversation(solution: SolutionResponse): Promise<void
 
 /**
  * Retrieves the user's conversation history from Firestore, ordered newest first.
+ * Deduplicates concurrent in-flight fetches for the same user, preserves cached
+ * items on transient network failures, and prevents stale responses from
+ * overwriting newer local mutations or leaking across Firebase users.
  */
 export async function getConversations(limitCount = 50): Promise<ConversationHistoryItem[]> {
-  try {
-    const uid = await ensureGuestAuthenticated();
-    if (!uid) {
-      return [];
-    }
+  const uid = getCurrentUserId() || (await ensureGuestAuthenticated());
+  if (!uid) {
+    return [];
+  }
 
-    if (inFlightHistoryPromise && inFlightHistoryUid === uid) {
-      return inFlightHistoryPromise;
-    }
+  // Reuse an already in-flight request for the same authenticated user
+  if (inFlightFetch && inFlightFetch.uid === uid) {
+    return inFlightFetch.promise;
+  }
 
-    const requestToken = Symbol('history-fetch');
-    inFlightHistoryUid = uid;
-    inFlightHistoryToken = requestToken;
+  const requestToken = Symbol('history-fetch');
+  const startMutationVersion = cacheMutationVersion;
 
-    const fetchPromise = (async (): Promise<ConversationHistoryItem[]> => {
+  const fetchPromise = (async (): Promise<ConversationHistoryItem[]> => {
+    try {
       const conversationsCol = collection(db, 'users', uid, 'conversations');
       const q = query(conversationsCol, orderBy('createdAt', 'desc'), limit(limitCount));
 
@@ -222,10 +268,22 @@ export async function getConversations(limitCount = 50): Promise<ConversationHis
       }
 
       const items: ConversationHistoryItem[] = [];
+      const seenIds = new Set<string>();
 
       snapshot.forEach((docSnap) => {
+        if (seenIds.has(docSnap.id)) return;
+        seenIds.add(docSnap.id);
+
         const data = docSnap.data();
         const rawDate = data.createdAt || data.clientTimestamp;
+        const rawSolution = data.solution as SolutionResponse | undefined;
+        const restoredSteps = data.savedSteps || data.steps || rawSolution?.steps;
+        const solution: SolutionResponse = rawSolution
+          ? {
+              ...rawSolution,
+              steps: restoredSteps,
+            }
+          : (data.solution as SolutionResponse);
 
         items.push({
           id: docSnap.id,
@@ -234,7 +292,7 @@ export async function getConversations(limitCount = 50): Promise<ConversationHis
           date: formatHistoryDate(rawDate),
           tone: data.tone || data.solution?.responseLevel || 'Simple',
           format: data.format || data.solution?.outputFormat || 'Steps',
-          solution: data.solution as SolutionResponse,
+          solution,
           createdAt: rawDate,
           updatedAt: data.updatedAt,
         });
@@ -252,25 +310,34 @@ export async function getConversations(limitCount = 50): Promise<ConversationHis
         return getMillis(b.createdAt) - getMillis(a.createdAt);
       });
 
-      setConversationsCache(uid, items);
+      // Do not overwrite cache if a local save/delete happened mid-flight or user changed
+      const currentUid = getCurrentUserId();
+      if ((!currentUid || currentUid === uid) && startMutationVersion === cacheMutationVersion) {
+        setConversationsCache(uid, items, Date.now());
+        return items;
+      }
+
+      if (sessionCache && sessionCache.uid === uid && sessionCache.hasLoaded) {
+        return [...sessionCache.items];
+      }
+
       return items;
-    })();
-
-    inFlightHistoryPromise = fetchPromise;
-
-    try {
-      return await fetchPromise;
+    } catch (error: any) {
+      console.warn('[HistoryService] Failed to fetch conversation history:', error?.message || error);
+      // Preserve last valid user-scoped cached items on transient network failure
+      if (sessionCache && sessionCache.uid === uid && sessionCache.hasLoaded) {
+        return [...sessionCache.items];
+      }
+      return [];
     } finally {
-      if (inFlightHistoryToken === requestToken) {
-        inFlightHistoryPromise = null;
-        inFlightHistoryUid = null;
-        inFlightHistoryToken = null;
+      if (inFlightFetch && inFlightFetch.token === requestToken) {
+        inFlightFetch = null;
       }
     }
-  } catch (error: any) {
-    console.warn('[HistoryService] Failed to fetch conversation history:', error?.message || error);
-    return [];
-  }
+  })();
+
+  inFlightFetch = { uid, token: requestToken, promise: fetchPromise };
+  return fetchPromise;
 }
 
 /**
@@ -321,20 +388,30 @@ export async function getConversationById(
  * Deletes a single conversation document from the user's subcollection.
  */
 export async function deleteConversation(conversationId: string): Promise<void> {
-  try {
-    const uid = await ensureGuestAuthenticated();
-    if (!uid || !conversationId) return;
+  const uid = getCurrentUserId() || (await ensureGuestAuthenticated());
+  if (!uid || !conversationId) return;
 
+  const previousCache = sessionCache && sessionCache.uid === uid ? { ...sessionCache } : null;
+
+  // Optimistically remove from session cache so immediate revisits never resurrect it
+  cacheMutationVersion += 1;
+  savedRequestIds.delete(conversationId);
+  if (sessionCache && sessionCache.uid === uid && sessionCache.hasLoaded) {
+    setConversationsCache(
+      uid,
+      sessionCache.items.filter((item) => item.id !== conversationId),
+      sessionCache.lastFetchedAt
+    );
+  }
+
+  try {
     const conversationRef = doc(db, 'users', uid, 'conversations', conversationId);
     await deleteDoc(conversationRef);
-    savedRequestIds.delete(conversationId);
-    if (historyCacheUid === uid && historyCacheLoaded) {
-      setConversationsCache(
-        uid,
-        historyCacheItems.filter((item) => item.id !== conversationId)
-      );
-    }
   } catch (error: any) {
+    if (previousCache && (!getCurrentUserId() || getCurrentUserId() === uid)) {
+      sessionCache = previousCache;
+      cacheMutationVersion += 1;
+    }
     console.warn(`[HistoryService] Failed to delete conversation ${conversationId}:`, error?.message || error);
     throw error;
   }
@@ -344,10 +421,18 @@ export async function deleteConversation(conversationId: string): Promise<void> 
  * Deletes all conversation documents in the user's history subcollection.
  */
 export async function deleteAllConversations(): Promise<void> {
-  try {
-    const uid = await ensureGuestAuthenticated();
-    if (!uid) return;
+  const uid = getCurrentUserId() || (await ensureGuestAuthenticated());
+  if (!uid) return;
 
+  const previousCache = sessionCache && sessionCache.uid === uid ? { ...sessionCache } : null;
+
+  // Optimistically clear session cache
+  cacheMutationVersion += 1;
+  if (sessionCache && sessionCache.uid === uid) {
+    setConversationsCache(uid, [], Date.now());
+  }
+
+  try {
     const conversationsCol = collection(db, 'users', uid, 'conversations');
     const snapshot = await getDocs(conversationsCol);
 
@@ -360,10 +445,11 @@ export async function deleteAllConversations(): Promise<void> {
     });
 
     await batch.commit();
-    if (historyCacheUid === uid) {
-      setConversationsCache(uid, []);
-    }
   } catch (error: any) {
+    if (previousCache && (!getCurrentUserId() || getCurrentUserId() === uid)) {
+      sessionCache = previousCache;
+      cacheMutationVersion += 1;
+    }
     console.warn('[HistoryService] Failed to delete all conversations:', error?.message || error);
     throw error;
   }
