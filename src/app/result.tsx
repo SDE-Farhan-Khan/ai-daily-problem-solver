@@ -20,8 +20,11 @@ import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   LayoutAnimation,
   Linking,
   Platform,
@@ -292,6 +295,100 @@ export default function ResultScreen() {
   const hasSafetyWarnings = safetyWarningsData.length > 0;
   const troubleshootingData = activeSolution?.troubleshooting || [];
   const hasTroubleshooting = troubleshootingData.length > 0;
+
+  // One-time native-driver entrance animation for ONLY the first main AI answer card (Card 2: Direct Answer)
+  const [answerCardOpacity] = useState(() => new Animated.Value(0));
+  const [answerCardTranslateY] = useState(() => new Animated.Value(12));
+  const animatedAnswerKeyRef = useRef<string | null>(null);
+  const answerEntranceAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useRef(false);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const snapAnswerCardVisible = () => {
+      answerEntranceAnimRef.current?.stop();
+      answerEntranceAnimRef.current = null;
+      answerCardOpacity.setValue(1);
+      answerCardTranslateY.setValue(0);
+    };
+
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (!mounted) return;
+        reduceMotionRef.current = Boolean(enabled);
+        if (enabled) {
+          snapAnswerCardVisible();
+        }
+      })
+      .catch(() => {});
+
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      (enabled) => {
+        if (!mounted) return;
+        reduceMotionRef.current = Boolean(enabled);
+        if (enabled) {
+          snapAnswerCardVisible();
+        }
+      }
+    );
+
+    return () => {
+      mounted = false;
+      subscription?.remove();
+      answerEntranceAnimRef.current?.stop();
+      answerEntranceAnimRef.current = null;
+    };
+  }, [answerCardOpacity, answerCardTranslateY]);
+
+  const answerAnimationKey = directAnswer
+    ? activeSolution?.requestId || params.solutionId || directAnswer
+    : null;
+
+  useEffect(() => {
+    if (!answerAnimationKey) {
+      return;
+    }
+    if (animatedAnswerKeyRef.current === answerAnimationKey) {
+      return;
+    }
+
+    animatedAnswerKeyRef.current = answerAnimationKey;
+    answerEntranceAnimRef.current?.stop();
+    answerEntranceAnimRef.current = null;
+
+    if (reduceMotionRef.current) {
+      answerCardOpacity.setValue(1);
+      answerCardTranslateY.setValue(0);
+      return;
+    }
+
+    answerCardOpacity.setValue(0);
+    answerCardTranslateY.setValue(12);
+
+    const anim = Animated.parallel([
+      Animated.timing(answerCardOpacity, {
+        toValue: 1,
+        duration: 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(answerCardTranslateY, {
+        toValue: 0,
+        duration: 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]);
+
+    answerEntranceAnimRef.current = anim;
+    anim.start(({ finished }) => {
+      if (finished && answerEntranceAnimRef.current === anim) {
+        answerEntranceAnimRef.current = null;
+      }
+    });
+  }, [answerAnimationKey, answerCardOpacity, answerCardTranslateY]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -614,12 +711,20 @@ export default function ResultScreen() {
 
         {/* Card 2: Prominent Direct Answer (Always rendered first) */}
         {directAnswer && (
-          <View style={styles.card}>
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                opacity: answerCardOpacity,
+                transform: [{ translateY: answerCardTranslateY }],
+              },
+            ]}
+          >
             <Text style={styles.cardSectionTitle}>
               {isExplanationOrConceptual ? 'Overview & Definition' : 'Direct Answer'}
             </Text>
             <Text style={styles.directAnswerText}>{directAnswer}</Text>
-          </View>
+          </Animated.View>
         )}
 
         {/* Card 3: Key Highlights / Takeaways (For conceptual or explanatory responses) */}
