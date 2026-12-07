@@ -1,5 +1,7 @@
 import AccordionCollapse from '@/components/accordion-collapse';
+import AnswerRichText from '@/components/answer-rich-text';
 import ScalePressable from '@/components/scale-pressable';
+import YouTubePreviewCard from '@/components/youtube-preview-card';
 import {
   getCachedReducedMotion,
   MOTION,
@@ -23,10 +25,16 @@ import {
   setLatestSolution,
   updateActiveSolutionSteps,
 } from '@/services/solution-store';
+import {
+  discoverRealYouTubeVideos,
+  getCachedDiscoveredVideos,
+  type DiscoveredYouTubeVideo,
+} from '@/services/youtube-discovery-service';
+import { extractYouTubeVideo, type YouTubeVideoMatch } from '@/utils/youtube-preview';
 import { Ionicons } from '@expo/vector-icons';
 import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -113,101 +121,7 @@ function AnimatedStepCheckbox({ completed, onPress }: AnimatedStepCheckboxProps)
   );
 }
 
-interface VideoSearchItem {
-  id: string;
-  query: string;
-  title: string;
-  badgeText: string;
-  iconBg: string;
-}
-
-function cleanProblemForSearch(rawPrompt: string): string {
-  let cleaned = rawPrompt.trim();
-  cleaned = cleaned.replace(
-    /^(how to|how do i|how can i|what is the best way to|ways to|guide to|please help me with|help me with|help me|how can we|can you tell me how to)\s+/i,
-    ''
-  );
-  cleaned = cleaned.replace(/[?.!]+$/, '').trim();
-  if (cleaned.length > 0) {
-    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-  }
-  return cleaned;
-}
-
-function formatSearchTitle(cleanTopic: string): string {
-  const lower = cleanTopic.toLowerCase();
-  if (
-    lower.startsWith('fix') ||
-    lower.startsWith('clean') ||
-    lower.startsWith('remove') ||
-    lower.startsWith('repair') ||
-    lower.startsWith('install') ||
-    lower.startsWith('replace')
-  ) {
-    return `How to ${cleanTopic}`;
-  }
-  return `${cleanTopic} Guide`;
-}
-
-function generateVideoSearches(
-  problemPrompt: string,
-  tools: { name: string }[],
-  likelyCause?: { title: string; explanation?: string }
-): VideoSearchItem[] {
-  const cleanTopic = cleanProblemForSearch(problemPrompt);
-  if (!cleanTopic) return [];
-
-  const items: VideoSearchItem[] = [];
-
-  // Card 1: Primary topic tutorial / demonstration
-  items.push({
-    id: 'vid-search-1',
-    title: formatSearchTitle(cleanTopic),
-    query: `how to ${cleanTopic} tutorial`,
-    badgeText: 'Search',
-    iconBg: '#1E293B',
-  });
-
-  // Card 2: Method with prominent tool/material or likely cause
-  const firstTool = tools.length > 0 ? tools[0]?.name?.trim() : null;
-  if (firstTool) {
-    const simpleTool = firstTool.replace(/\(.*?\)/g, '').trim();
-    items.push({
-      id: 'vid-search-2',
-      title: `Using ${simpleTool} Method`,
-      query: `${cleanTopic} with ${simpleTool}`,
-      badgeText: 'Search',
-      iconBg: '#0F766E',
-    });
-  } else if (likelyCause?.title) {
-    items.push({
-      id: 'vid-search-2',
-      title: `${likelyCause.title} Fix`,
-      query: `${likelyCause.title} repair guide`,
-      badgeText: 'Search',
-      iconBg: '#0F766E',
-    });
-  } else {
-    items.push({
-      id: 'vid-search-2',
-      title: `Step-by-Step ${cleanTopic}`,
-      query: `how to ${cleanTopic} step by step`,
-      badgeText: 'Search',
-      iconBg: '#0F766E',
-    });
-  }
-
-  // Card 3: Tips, demonstration & walkthrough
-  items.push({
-    id: 'vid-search-3',
-    title: 'Tips & Demonstration Walkthrough',
-    query: `${cleanTopic} tips demonstration`,
-    badgeText: 'Search',
-    iconBg: '#B45309',
-  });
-
-  return items;
-}
+const RELATED_GUIDE_SKELETON_SLOTS = [0, 1, 2] as const;
 
 const INITIAL_FALLBACK_STEPS: StepItem[] = [
   {
@@ -501,7 +415,7 @@ export default function ResultScreen() {
     });
   }, [answerAnimationKey, answerCardOpacity, answerCardTranslateY, secondaryAnims]);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     if (toastTimerRef.current) {
       clearTimeout(toastTimerRef.current);
     }
@@ -510,7 +424,7 @@ export default function ResultScreen() {
       setToastMessage(null);
       toastTimerRef.current = null;
     }, 2500);
-  };
+  }, []);
 
   const toggleTrouble = (idx: number) => {
     setOpenTroubles((prev) => ({ ...prev, [idx]: !prev[idx] }));
@@ -665,20 +579,102 @@ export default function ResultScreen() {
     hasTools,
   ]);
 
-  const videoSearches = useMemo(() => {
-    if (!showRelatedVideos) return [];
-    return generateVideoSearches(problemPrompt, toolsData, likelyCause);
-  }, [showRelatedVideos, problemPrompt, toolsData, likelyCause]);
+  // Asynchronous, non-blocking real YouTube video discovery (reuses existing answer/webSources first,
+  // calls authorized Cloudflare/Tavily search automatically only when Web Search is enabled)
+  const videoCacheKey = activeSolution?.requestId || params.solutionId || problemPrompt;
+  const initialVideoCache = getCachedDiscoveredVideos(videoCacheKey);
 
-  const handleOpenYouTubeSearch = async (query: string) => {
-    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-    try {
-      await Linking.openURL(searchUrl);
-    } catch (err) {
-      console.warn('[ResultScreen] Linking.openURL error:', err);
-      showToast('Unable to open YouTube search');
+  const [discoveredVideos, setDiscoveredVideos] = useState<DiscoveredYouTubeVideo[]>(
+    () => initialVideoCache?.videos ?? []
+  );
+  const [isDiscoveringVideos, setIsDiscoveringVideos] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!showRelatedVideos || !videoCacheKey) {
+      setDiscoveredVideos([]);
+      setIsDiscoveringVideos(false);
+      return;
     }
-  };
+
+    const cached = getCachedDiscoveredVideos(videoCacheKey);
+    const allowAutoLiveSearch = Boolean(activeSolution?.isInternetSearch);
+
+    if (cached && (cached.status !== 'needs_permission' || !allowAutoLiveSearch)) {
+      setDiscoveredVideos(cached.videos);
+      setIsDiscoveringVideos(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsDiscoveringVideos(allowAutoLiveSearch);
+
+    discoverRealYouTubeVideos({
+      cacheKey: videoCacheKey,
+      problemPrompt,
+      solution: activeSolution,
+      allowLiveSearch: allowAutoLiveSearch,
+      maxVideos: 3,
+    })
+      .then((result) => {
+        if (cancelled) return;
+        setDiscoveredVideos(result.videos);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsDiscoveringVideos(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    showRelatedVideos,
+    videoCacheKey,
+    problemPrompt,
+    activeSolution,
+    activeSolution?.isInternetSearch,
+  ]);
+
+  // Classify Web Sources once per solution so valid YouTube video URLs render
+  // as 16:9 thumbnail preview cards while non-YouTube & non-video links stay unchanged.
+  // Skips duplicating a video that is already displayed in Related Guides (YouTube Links).
+  const processedWebSources = useMemo(() => {
+    const sources = activeSolution?.webSources;
+    if (!sources || sources.length === 0) return [];
+
+    const displayedInVideoSection = new Set(
+      showRelatedVideos ? discoveredVideos.map((v) => v.videoId) : []
+    );
+    const seenYouTubeIds = new Set<string>();
+    const entries: Array<
+      | { kind: 'youtube'; key: string; video: YouTubeVideoMatch }
+      | { kind: 'link'; key: string; source: { title: string; url: string } }
+    > = [];
+
+    sources.forEach((source, idx) => {
+      const yt = source.url ? extractYouTubeVideo(source.url, source.title) : null;
+      if (yt) {
+        if (displayedInVideoSection.has(yt.videoId) || seenYouTubeIds.has(yt.videoId)) {
+          return;
+        }
+        seenYouTubeIds.add(yt.videoId);
+        entries.push({
+          kind: 'youtube',
+          key: `web-yt-${yt.videoId}`,
+          video: yt,
+        });
+      } else {
+        entries.push({
+          kind: 'link',
+          key: `web-source-${idx}`,
+          source,
+        });
+      }
+    });
+
+    return entries;
+  }, [activeSolution?.webSources, discoveredVideos, showRelatedVideos]);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -843,7 +839,11 @@ export default function ResultScreen() {
             <Text style={styles.cardSectionTitle}>
               {isExplanationOrConceptual ? 'Overview & Definition' : 'Direct Answer'}
             </Text>
-            <Text style={styles.directAnswerText}>{directAnswer}</Text>
+            <AnswerRichText
+              text={directAnswer}
+              textStyle={styles.directAnswerText}
+              onOpenLinkError={showToast}
+            />
           </Animated.View>
         )}
 
@@ -868,7 +868,13 @@ export default function ResultScreen() {
                     color={FigmaColors.primary}
                     style={{ marginTop: 2 }}
                   />
-                  <Text style={styles.keyPointText}>{point}</Text>
+                  <View style={styles.flexOne}>
+                    <AnswerRichText
+                      text={point}
+                      textStyle={styles.keyPointText}
+                      onOpenLinkError={showToast}
+                    />
+                  </View>
                 </View>
               ))}
             </View>
@@ -906,7 +912,11 @@ export default function ResultScreen() {
 
             <AccordionCollapse expanded={isWhyExpanded} duration={MOTION.accordion}>
               <View style={styles.whyExpandedBox}>
-                <Text style={styles.whyExpandedText}>{likelyCause.explanation}</Text>
+                <AnswerRichText
+                  text={likelyCause.explanation}
+                  textStyle={styles.whyExpandedText}
+                  onOpenLinkError={showToast}
+                />
               </View>
             </AccordionCollapse>
           </Animated.View>
@@ -1002,7 +1012,11 @@ export default function ResultScreen() {
                       {step.detail && (
                         <AccordionCollapse expanded={Boolean(step.expanded)} duration={MOTION.accordion}>
                           <View style={styles.stepDetailCard}>
-                            <Text style={styles.stepDetailText}>{step.detail}</Text>
+                            <AnswerRichText
+                              text={step.detail}
+                              textStyle={styles.stepDetailText}
+                              onOpenLinkError={showToast}
+                            />
                           </View>
                         </AccordionCollapse>
                       )}
@@ -1055,7 +1069,11 @@ export default function ResultScreen() {
                   </Pressable>
                   <AccordionCollapse expanded={isOpen} duration={MOTION.accordion}>
                     <View style={styles.troubleContent}>
-                      <Text style={styles.troubleBodyText}>{item.answer}</Text>
+                      <AnswerRichText
+                        text={item.answer}
+                        textStyle={styles.troubleBodyText}
+                        onOpenLinkError={showToast}
+                      />
                     </View>
                   </AccordionCollapse>
                 </View>
@@ -1064,49 +1082,49 @@ export default function ResultScreen() {
           </View>
         )}
 
-        {/* Card 9: Watch Related Videos (Conditional for practical how-tos / tasks) */}
-        {showRelatedVideos && videoSearches.length > 0 && (
-          <View style={styles.card}>
-            <View style={styles.videoHeaderRow}>
-              <Text style={styles.cardSectionTitle}>Watch Related Videos</Text>
-              <View style={styles.youtubeTag}>
-                <Ionicons name="logo-youtube" size={13} color="#DC2626" />
-                <Text style={styles.youtubeTagText}>YouTube</Text>
-              </View>
-            </View>
-            <Text style={styles.videoSectionSubtitle}>
-              Tap any topic to search video walkthroughs and demonstrations:
-            </Text>
+        {/* Section 9: Related Guides (YouTube Links) — shown only when real videos exist or are loading */}
+        {showRelatedVideos && (discoveredVideos.length > 0 || isDiscoveringVideos) && (
+          <View style={styles.relatedGuidesSection}>
+            <Text style={styles.relatedGuidesHeading}>Related Guides (YouTube Links)</Text>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.videoScroll}>
-              {videoSearches.map((item) => (
-                <ScalePressable
-                  key={item.id}
-                  scaleTo={0.97}
-                  cooldownMs={400}
-                  onPress={() => handleOpenYouTubeSearch(item.query)}
-                  style={({ pressed }) => [styles.videoCard, pressed && styles.pressedOpacity]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Search YouTube for ${item.title}`}
-                >
-                  <View style={[styles.videoThumbnailPlaceholder, { backgroundColor: item.iconBg }]}>
-                    <Ionicons name="play-circle" size={36} color="#FFFFFF" />
-                    <Text style={styles.videoDuration}>{item.badgeText}</Text>
+            {discoveredVideos.length > 0 ? (
+              <View style={styles.relatedGuidesRow}>
+                {discoveredVideos.slice(0, 3).map((video) => (
+                  <YouTubePreviewCard
+                    key={video.videoId}
+                    variant="compact"
+                    videoId={video.videoId}
+                    url={video.url}
+                    title={video.title}
+                    thumbnailUrl={video.thumbnailUrl}
+                    onOpenError={showToast}
+                  />
+                ))}
+                {Array.from({ length: Math.max(0, 3 - Math.min(discoveredVideos.length, 3)) }).map(
+                  (_, spacerIdx) => (
+                    <View key={`guide-spacer-${spacerIdx}`} style={styles.relatedGuideSpacer} />
+                  )
+                )}
+              </View>
+            ) : (
+              <View
+                style={styles.relatedGuidesRow}
+                accessibilityLabel="Finding related YouTube guides"
+              >
+                {RELATED_GUIDE_SKELETON_SLOTS.map((slot) => (
+                  <View key={`guide-sk-${slot}`} style={styles.relatedGuideSkeletonCard}>
+                    <View style={styles.relatedGuideSkeletonThumb} />
+                    <View style={styles.relatedGuideSkeletonLine} />
+                    <View style={styles.relatedGuideSkeletonLineShort} />
                   </View>
-                  <Text style={styles.videoCardTitle} numberOfLines={2}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.videoCardSubtext} numberOfLines={1}>
-                    Search YouTube ↗
-                  </Text>
-                </ScalePressable>
-              ))}
-            </ScrollView>
+                ))}
+              </View>
+            )}
           </View>
         )}
 
         {/* Card: Web Sources & Citations (When Live Search was used) */}
-        {activeSolution?.webSources && activeSolution.webSources.length > 0 && (
+        {processedWebSources.length > 0 && (
           <View style={styles.card}>
             <View style={styles.webSourcesHeaderRow}>
               <Ionicons name="globe-outline" size={20} color={FigmaColors.primary} style={{ marginRight: 8 }} />
@@ -1116,36 +1134,51 @@ export default function ResultScreen() {
               Sources found through live web search. Tap to read the original articles.
             </Text>
             <View style={styles.webSourcesList}>
-              {activeSolution.webSources.map((source, idx) => (
-                <ScalePressable
-                  key={`web-source-${idx}`}
-                  scaleTo={0.98}
-                  cooldownMs={400}
-                  onPress={() => {
-                    if (source.url) {
-                      Linking.openURL(source.url).catch((err) =>
-                        console.warn('[Result] Could not open URL:', source.url, err)
-                      );
-                    }
-                  }}
-                  style={({ pressed }) => [styles.webSourceCard, pressed && styles.pressedOpacity]}
-                  accessibilityRole="link"
-                  accessibilityLabel={source.title}
-                >
-                  <View style={styles.webSourceIconCircle}>
-                    <Ionicons name="open-outline" size={16} color={FigmaColors.primary} />
-                  </View>
-                  <View style={styles.webSourceTextContainer}>
-                    <Text style={styles.webSourceTitle} numberOfLines={2}>
-                      {source.title}
-                    </Text>
-                    <Text style={styles.webSourceUrl} numberOfLines={1}>
-                      {source.url}
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={16} color={FigmaColors.textMuted} />
-                </ScalePressable>
-              ))}
+              {processedWebSources.map((entry) => {
+                if (entry.kind === 'youtube') {
+                  return (
+                    <YouTubePreviewCard
+                      key={entry.key}
+                      videoId={entry.video.videoId}
+                      url={entry.video.url}
+                      title={entry.video.title}
+                      onOpenError={showToast}
+                    />
+                  );
+                }
+
+                const { source } = entry;
+                return (
+                  <ScalePressable
+                    key={entry.key}
+                    scaleTo={0.98}
+                    cooldownMs={400}
+                    onPress={() => {
+                      if (source.url) {
+                        Linking.openURL(source.url).catch((err) =>
+                          console.warn('[Result] Could not open URL:', source.url, err)
+                        );
+                      }
+                    }}
+                    style={({ pressed }) => [styles.webSourceCard, pressed && styles.pressedOpacity]}
+                    accessibilityRole="link"
+                    accessibilityLabel={source.title}
+                  >
+                    <View style={styles.webSourceIconCircle}>
+                      <Ionicons name="open-outline" size={16} color={FigmaColors.primary} />
+                    </View>
+                    <View style={styles.webSourceTextContainer}>
+                      <Text style={styles.webSourceTitle} numberOfLines={2}>
+                        {source.title}
+                      </Text>
+                      <Text style={styles.webSourceUrl} numberOfLines={1}>
+                        {source.url}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={FigmaColors.textMuted} />
+                  </ScalePressable>
+                );
+              })}
             </View>
           </View>
         )}
@@ -1328,11 +1361,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 10,
   },
+  flexOne: {
+    flex: 1,
+  },
   keyPointText: {
     fontSize: 14,
     color: FigmaColors.text,
     lineHeight: 20,
-    flex: 1,
   },
   attachedImageContainer: {
     flexDirection: 'row',
@@ -1572,73 +1607,58 @@ const styles = StyleSheet.create({
     backgroundColor: '#F0F4F4',
     marginVertical: 4,
   },
-  videoHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  relatedGuidesSection: {
+    marginTop: 4,
     marginBottom: 4,
   },
-  youtubeTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    gap: 4,
-  },
-  youtubeTagText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#B91C1C',
-  },
-  videoSectionSubtitle: {
-    fontSize: 12,
-    color: FigmaColors.textSecondary,
-    marginBottom: 10,
-    lineHeight: 17,
-  },
-  videoScroll: {
-    marginTop: 4,
-    marginHorizontal: -4,
-  },
-  videoCard: {
-    width: 170,
-    marginRight: 14,
-    gap: 6,
-  },
-  videoThumbnailPlaceholder: {
-    width: 170,
-    height: 105,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  videoDuration: {
-    position: 'absolute',
-    bottom: 8,
-    right: 8,
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '700',
-    paddingVertical: 2,
-    paddingHorizontal: 6,
-    borderRadius: 6,
-  },
-  videoCardTitle: {
-    fontSize: 13,
+  relatedGuidesHeading: {
+    fontSize: 16,
     fontWeight: '700',
     color: FigmaColors.text,
-    lineHeight: 17,
+    marginBottom: 12,
+    letterSpacing: -0.2,
   },
-  videoCardSubtext: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: FigmaColors.primary,
+  relatedGuidesRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 10,
+    width: '100%',
+  },
+  relatedGuideSpacer: {
+    flex: 1,
+    minWidth: 0,
+  },
+  relatedGuideSkeletonCard: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    paddingTop: 5,
+    paddingHorizontal: 5,
+    paddingBottom: 8,
+    borderWidth: 1,
+    borderColor: '#E5EFEF',
+    alignItems: 'center',
+  },
+  relatedGuideSkeletonThumb: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: 8,
+    backgroundColor: '#E8F0F0',
+  },
+  relatedGuideSkeletonLine: {
+    height: 9,
+    width: '82%',
+    borderRadius: 4,
+    backgroundColor: '#E8F0F0',
+    marginTop: 8,
+  },
+  relatedGuideSkeletonLineShort: {
+    height: 9,
+    width: '56%',
+    borderRadius: 4,
+    backgroundColor: '#EEF4F4',
+    marginTop: 4,
   },
   bottomActionSaveButton: {
     flexDirection: 'row',
