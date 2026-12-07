@@ -5,6 +5,7 @@ import {
   Animated,
   BackHandler,
   Easing,
+  type LayoutChangeEvent,
   Modal,
   PanResponder,
   Platform,
@@ -15,10 +16,20 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Reanimated, {
+  Easing as ReanimatedEasing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export type PurchasePlanId = 'daily' | 'weekly' | 'yearly';
 export type SecondaryActionVariant = 'watch-ad' | 'cancel';
+
+const PLAN_ORDER: readonly PurchasePlanId[] = ['daily', 'weekly', 'yearly'];
+const CAPSULE_PADDING = 4;
 
 export interface PlanDetail {
   id: PurchasePlanId;
@@ -113,6 +124,11 @@ export default function PurchaseOptionsBottomSheet({
 
   const [selectedPlan, setSelectedPlan] = useState<PurchasePlanId>(initialPlan);
   const [modalRendered, setModalRendered] = useState(visible);
+  const [segmentWidth, setSegmentWidth] = useState(0);
+  const reducedMotion = useReducedMotion();
+  const indicatorTranslateX = useSharedValue(0);
+  const hasMeasuredCapsuleRef = useRef(false);
+  const lastSegmentWidthRef = useRef(0);
 
   if (visible && !modalRendered) {
     setModalRendered(true);
@@ -221,6 +237,55 @@ export default function PurchaseOptionsBottomSheet({
     return () => backSubscription.remove();
   }, [visible, modalRendered, handleClose]);
 
+  // Reset capsule measurement flag when the modal unmounts so reopening snaps cleanly to active plan
+  useEffect(() => {
+    if (!modalRendered) {
+      hasMeasuredCapsuleRef.current = false;
+      lastSegmentWidthRef.current = 0;
+      setSegmentWidth(0);
+    }
+  }, [modalRendered]);
+
+  const handleCapsuleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const containerWidth = event.nativeEvent.layout.width;
+      const computedSegmentWidth = Math.max(
+        (containerWidth - CAPSULE_PADDING * 2) / PLAN_ORDER.length,
+        0
+      );
+      if (computedSegmentWidth <= 0) return;
+      if (Math.abs(computedSegmentWidth - lastSegmentWidthRef.current) < 0.5) {
+        return;
+      }
+
+      lastSegmentWidthRef.current = computedSegmentWidth;
+      setSegmentWidth(computedSegmentWidth);
+      const targetX = PLAN_ORDER.indexOf(selectedPlan) * computedSegmentWidth;
+      hasMeasuredCapsuleRef.current = true;
+      indicatorTranslateX.value = targetX;
+    },
+    [indicatorTranslateX, selectedPlan]
+  );
+
+  // Smoothly glide the active highlight whenever the selected plan changes
+  useEffect(() => {
+    if (segmentWidth <= 0) return;
+    const targetX = PLAN_ORDER.indexOf(selectedPlan) * segmentWidth;
+    if (reducedMotion || !hasMeasuredCapsuleRef.current) {
+      hasMeasuredCapsuleRef.current = true;
+      indicatorTranslateX.value = targetX;
+      return;
+    }
+    indicatorTranslateX.value = withTiming(targetX, {
+      duration: 210,
+      easing: ReanimatedEasing.out(ReanimatedEasing.cubic),
+    });
+  }, [selectedPlan, segmentWidth, reducedMotion, indicatorTranslateX]);
+
+  const slidingIndicatorAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: indicatorTranslateX.value }],
+  }));
+
   const handleSelectPlan = (plan: PurchasePlanId) => {
     setSelectedPlan(plan);
     if (onPlanSelected) {
@@ -312,8 +377,20 @@ export default function PurchaseOptionsBottomSheet({
             bounces={false}
           >
             {/* Three-Segment Plan Selector inside #E4EDED Capsule */}
-            <View style={styles.capsuleContainer}>
-              {(['daily', 'weekly', 'yearly'] as PurchasePlanId[]).map((planId) => {
+            <View style={styles.capsuleContainer} onLayout={handleCapsuleLayout}>
+              {/* Smooth Sliding Teal Active Highlight Behind Plan Labels */}
+              {segmentWidth > 0 && (
+                <Reanimated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.slidingPlanIndicator,
+                    { width: segmentWidth },
+                    slidingIndicatorAnimatedStyle,
+                  ]}
+                />
+              )}
+
+              {PLAN_ORDER.map((planId) => {
                 const plan = PURCHASE_PLANS[planId];
                 const isSelected = selectedPlan === planId;
                 const showYearlyCutout = planId === 'yearly' && isSelected;
@@ -322,7 +399,10 @@ export default function PurchaseOptionsBottomSheet({
                   <Pressable
                     key={planId}
                     onPress={() => handleSelectPlan(planId)}
-                    style={[styles.planTab, isSelected && styles.planTabActive]}
+                    style={[
+                      styles.planTab,
+                      segmentWidth === 0 && isSelected && styles.planTabActive,
+                    ]}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: isSelected }}
                     accessibilityLabel={`${plan.label} ${plan.price}`}
@@ -540,10 +620,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#E4EDED',
     borderRadius: 14,
-    padding: 4,
+    padding: CAPSULE_PADDING,
     height: 56,
     alignItems: 'stretch',
     marginBottom: 22,
+    position: 'relative',
+  },
+  slidingPlanIndicator: {
+    position: 'absolute',
+    top: CAPSULE_PADDING,
+    bottom: CAPSULE_PADDING,
+    left: CAPSULE_PADDING,
+    borderRadius: 12,
+    backgroundColor: '#00B1A0',
+    zIndex: 1,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.18,
+        shadowRadius: 4,
+      },
+      android: {
+        elevation: 4,
+      },
+      web: {
+        boxShadow: '0px 3px 6px rgba(0, 0, 0, 0.18)',
+      },
+    }),
   },
   planTab: {
     flex: 1,
@@ -553,6 +657,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     position: 'relative',
     overflow: 'hidden',
+    zIndex: 2,
+    ...Platform.select({
+      android: {
+        elevation: 5,
+        shadowColor: 'transparent',
+      },
+    }),
   },
   planTabActive: {
     backgroundColor: '#00B1A0',
