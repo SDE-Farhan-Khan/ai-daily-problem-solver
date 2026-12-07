@@ -1,3 +1,5 @@
+import ScalePressable from '@/components/scale-pressable';
+import { MOTION } from '@/constants/motion';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -130,10 +132,6 @@ export default function PurchaseOptionsBottomSheet({
   const hasMeasuredCapsuleRef = useRef(false);
   const lastSegmentWidthRef = useRef(0);
 
-  if (visible && !modalRendered) {
-    setModalRendered(true);
-  }
-
   // Responsive metrics derived directly from the 474x952 Figma export proportions
   const availableHeight = Math.max(windowHeight - insets.top, 320);
   const sheetMaxHeight = Math.round(availableHeight * 0.88);
@@ -143,39 +141,73 @@ export default function PurchaseOptionsBottomSheet({
   // Animation values & safe closure refs (React Compiler compatible)
   const [translateY] = useState(() => new Animated.Value(windowHeight));
   const [backdropOpacity] = useState(() => new Animated.Value(0));
+  const sheetAnimRef = useRef<Animated.CompositeAnimation | null>(null);
   const isClosingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const windowHeightRef = useRef(windowHeight);
+  const sheetMaxHeightRef = useRef(sheetMaxHeight);
+  const reducedMotionRef = useRef(Boolean(reducedMotion));
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      sheetAnimRef.current?.stop();
+      sheetAnimRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     windowHeightRef.current = windowHeight;
-  }, [windowHeight]);
+    sheetMaxHeightRef.current = sheetMaxHeight;
+  }, [windowHeight, sheetMaxHeight]);
+
+  useEffect(() => {
+    reducedMotionRef.current = Boolean(reducedMotion);
+  }, [reducedMotion]);
 
   const activePlan = PURCHASE_PLANS[selectedPlan];
 
   const handleClose = useCallback(() => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
+    sheetAnimRef.current?.stop();
+    sheetAnimRef.current = null;
 
-    Animated.parallel([
+    if (reducedMotionRef.current) {
+      translateY.setValue(windowHeightRef.current);
+      backdropOpacity.setValue(0);
+      isClosingRef.current = false;
+      setModalRendered(false);
+      onClose();
+      return;
+    }
+
+    const anim = Animated.parallel([
       Animated.timing(translateY, {
         toValue: windowHeightRef.current,
-        duration: 210,
+        duration: MOTION.sheetClose,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(backdropOpacity, {
         toValue: 0,
-        duration: 190,
+        duration: Math.max(160, MOTION.sheetClose - 20),
+        easing: Easing.out(Easing.quad),
         useNativeDriver: true,
       }),
-    ]).start(() => {
+    ]);
+    sheetAnimRef.current = anim;
+    anim.start(({ finished }) => {
+      if (!isMountedRef.current || !finished) return;
+      sheetAnimRef.current = null;
       isClosingRef.current = false;
       setModalRendered(false);
       onClose();
     });
   }, [backdropOpacity, onClose, translateY]);
 
-  // PanResponder for swipe-down to dismiss
+  // PanResponder for swipe-down to dismiss with synchronized backdrop fade & non-bouncy snap-back
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -185,43 +217,78 @@ export default function PurchaseOptionsBottomSheet({
         },
         onPanResponderMove: (_, gestureState) => {
           if (gestureState.dy > 0) {
+            sheetAnimRef.current?.stop();
+            sheetAnimRef.current = null;
             translateY.setValue(gestureState.dy);
+            const dragRange = Math.max(sheetMaxHeightRef.current, 280);
+            const dragProgress = Math.min(gestureState.dy / dragRange, 1);
+            backdropOpacity.setValue(0.61 * (1 - dragProgress * 0.75));
           }
         },
         onPanResponderRelease: (_, gestureState) => {
           if (gestureState.dy > 80 || gestureState.vy > 0.6) {
             handleClose();
           } else {
-            Animated.spring(translateY, {
-              toValue: 0,
-              useNativeDriver: true,
-              bounciness: 4,
-            }).start();
+            sheetAnimRef.current?.stop();
+            const snapBack = Animated.parallel([
+              Animated.timing(translateY, {
+                toValue: 0,
+                duration: reducedMotionRef.current ? 0 : MOTION.sheetSnapBack,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: true,
+              }),
+              Animated.timing(backdropOpacity, {
+                toValue: 0.61,
+                duration: reducedMotionRef.current ? 0 : MOTION.sheetSnapBack,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: true,
+              }),
+            ]);
+            sheetAnimRef.current = snapBack;
+            snapBack.start();
           }
         },
       }),
-    [handleClose, translateY]
+    [backdropOpacity, handleClose, translateY]
   );
 
+  // Mount Modal cleanly on open (no render-phase setState) and play smooth entrance/exit
   useEffect(() => {
     if (visible) {
       isClosingRef.current = false;
+      if (!modalRendered) {
+        setModalRendered(true);
+        return;
+      }
+
+      sheetAnimRef.current?.stop();
+      sheetAnimRef.current = null;
+
+      if (reducedMotionRef.current) {
+        translateY.setValue(0);
+        backdropOpacity.setValue(0.61);
+        return;
+      }
+
       translateY.setValue(windowHeightRef.current);
       backdropOpacity.setValue(0);
 
-      Animated.parallel([
+      const anim = Animated.parallel([
         Animated.timing(translateY, {
           toValue: 0,
-          duration: 260,
+          duration: MOTION.sheetOpen,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(backdropOpacity, {
           toValue: 0.61,
-          duration: 240,
+          duration: MOTION.sheetOpen - 20,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-      ]).start();
+      ]);
+      sheetAnimRef.current = anim;
+      anim.start();
     } else if (modalRendered && !isClosingRef.current) {
       handleClose();
     }
@@ -355,7 +422,8 @@ export default function PurchaseOptionsBottomSheet({
                 Purchase Options
               </Text>
             </View>
-            <Pressable
+            <ScalePressable
+              scaleTo={0.9}
               onPress={handleClose}
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
               accessibilityRole="button"
@@ -363,7 +431,7 @@ export default function PurchaseOptionsBottomSheet({
               hitSlop={10}
             >
               <Ionicons name="close" size={22} color="#111111" />
-            </Pressable>
+            </ScalePressable>
           </View>
 
           {/* Content-Driven Body (Scrolls only on very short viewports) */}
@@ -481,7 +549,8 @@ export default function PurchaseOptionsBottomSheet({
             {/* Exact Action Area: Two Stacked Teal Rounded Buttons (5px gap) */}
             <View style={styles.actionsContainer}>
               {/* Primary Subscribe Button */}
-              <Pressable
+              <ScalePressable
+                scaleTo={0.97}
                 onPress={handlePressSubscribe}
                 style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
                 accessibilityRole="button"
@@ -497,11 +566,12 @@ export default function PurchaseOptionsBottomSheet({
                 >
                   {activePlan.buttonLabel}
                 </Text>
-              </Pressable>
+              </ScalePressable>
 
               {/* Secondary Button: Watch Ad (Variants 1-3) OR Cancel (Variant 4) */}
               {secondaryAction === 'cancel' ? (
-                <Pressable
+                <ScalePressable
+                  scaleTo={0.97}
                   onPress={handleClose}
                   style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
                   accessibilityRole="button"
@@ -516,9 +586,10 @@ export default function PurchaseOptionsBottomSheet({
                   >
                     Cancel
                   </Text>
-                </Pressable>
+                </ScalePressable>
               ) : (
-                <Pressable
+                <ScalePressable
+                  scaleTo={0.97}
                   onPress={handlePressWatchAd}
                   style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
                   accessibilityRole="button"
@@ -538,7 +609,7 @@ export default function PurchaseOptionsBottomSheet({
                   <View style={styles.adBadge}>
                     <Text style={styles.adBadgeText}>Ad</Text>
                   </View>
-                </Pressable>
+                </ScalePressable>
               )}
             </View>
 

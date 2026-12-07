@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  Pressable,
   Platform,
   Modal,
   Image,
@@ -80,7 +79,9 @@ export default function SettingsScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Header matching Figma "Setting" typography with accessible Back navigation */}
       <View style={[styles.header, isCompactWidth && styles.headerCompact]}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={handleGoBack}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
@@ -88,7 +89,7 @@ export default function SettingsScreen() {
           hitSlop={6}
         >
           <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
-        </Pressable>
+        </ScalePressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           Setting
         </Text>
@@ -144,7 +145,9 @@ export default function SettingsScreen() {
         {/* Group 1: Haptic Feedback + Tell a Friend */}
         <View style={styles.preferenceGroupCard}>
           {/* Row 1: Haptic Feedback */}
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.fullWidthSlot}
+            scaleTo={0.98}
             onPress={handleToggleHaptics}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="switch"
@@ -170,12 +173,15 @@ export default function SettingsScreen() {
               </Text>
               <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
             </View>
-          </Pressable>
+          </ScalePressable>
 
           <View style={styles.rowDivider} />
 
           {/* Row 2: Tell a Friend */}
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.fullWidthSlot}
+            scaleTo={0.98}
+            cooldownMs={400}
             onPress={handleTellAFriend}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -190,7 +196,7 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
-          </Pressable>
+          </ScalePressable>
         </View>
 
         {/* Group 2: Report a Problem (Standalone White Card per Figma) */}
@@ -265,7 +271,10 @@ export default function SettingsScreen() {
           <View style={styles.rowDivider} />
 
           {/* Row 6: About App */}
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.fullWidthSlot}
+            scaleTo={0.98}
+            cooldownMs={350}
             onPress={() => setIsAboutModalVisible(true)}
             style={({ pressed }) => [styles.prefRow, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -280,7 +289,7 @@ export default function SettingsScreen() {
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#2AB5A6" />
-          </Pressable>
+          </ScalePressable>
         </View>
       </ScrollView>
 
@@ -293,14 +302,15 @@ export default function SettingsScreen() {
       >
         <SafeAreaView style={styles.aboutModalSafeArea}>
           <View style={styles.aboutModalHeader}>
-            <Pressable
+            <ScalePressable
+              scaleTo={0.92}
               onPress={() => setIsAboutModalVisible(false)}
-              style={styles.backButton}
+              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Back"
             >
               <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
-            </Pressable>
+            </ScalePressable>
             <Text style={styles.aboutModalHeaderTitle}>About App</Text>
             <View style={{ width: 38 }} />
           </View>

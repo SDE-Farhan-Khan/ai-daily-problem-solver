@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Pressable,
@@ -9,6 +8,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { MOTION, useSharedReducedMotionRef } from '@/constants/motion';
 
 export interface ScalePressableProps extends PressableProps {
   /** Scale target on press down (default 0.97). */
@@ -30,8 +30,8 @@ export interface ScalePressableProps extends PressableProps {
  */
 export default function ScalePressable({
   scaleTo = 0.97,
-  pressInDuration = 100,
-  pressOutDuration = 150,
+  pressInDuration = MOTION.pressIn,
+  pressOutDuration = MOTION.pressOut,
   cooldownMs = 0,
   containerStyle,
   onPress,
@@ -43,32 +43,11 @@ export default function ScalePressable({
 }: ScalePressableProps) {
   const [scaleValue] = useState(() => new Animated.Value(1));
   const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
-  const reduceMotionRef = useRef(false);
+  const reduceMotionRef = useSharedReducedMotionRef();
   const lastPressTimeRef = useRef(0);
 
   useEffect(() => {
-    let mounted = true;
-
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (mounted) {
-          reduceMotionRef.current = Boolean(enabled);
-        }
-      })
-      .catch(() => {});
-
-    const subscription = AccessibilityInfo.addEventListener(
-      'reduceMotionChanged',
-      (enabled) => {
-        if (mounted) {
-          reduceMotionRef.current = Boolean(enabled);
-        }
-      }
-    );
-
     return () => {
-      mounted = false;
-      subscription?.remove();
       activeAnimRef.current?.stop();
       activeAnimRef.current = null;
     };

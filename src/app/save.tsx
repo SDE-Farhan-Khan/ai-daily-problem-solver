@@ -1,13 +1,11 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   View,
   Text,
   StyleSheet,
   ScrollView,
-  Pressable,
   Image,
   Modal,
   Platform,
@@ -18,7 +16,9 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { onAuthStateChanged } from 'firebase/auth';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import { MOTION, useSharedReducedMotionRef } from '@/constants/motion';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
+import ScalePressable from '@/components/scale-pressable';
 import { auth, getCurrentUserId } from '@/services/auth';
 import {
   SavedSolutionItem,
@@ -43,13 +43,17 @@ export default function SaveScreen() {
   const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(initialCache.hasLoaded);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [itemToDelete, setItemToDelete] = useState<SavedSolutionItem | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Subtle one-time fade-in (200ms) ONLY when data first becomes visible; never repeats on tab revisit
   const [listOpacity] = useState(() => new Animated.Value(initialCache.hasLoaded ? 1 : 0));
+  const [skeletonPulse] = useState(() => new Animated.Value(0.65));
+  const [removeAnim] = useState(() => new Animated.Value(1));
   const hasAnimatedInitialRevealRef = useRef<boolean>(initialCache.hasLoaded);
   const fadeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
-  const reduceMotionRef = useRef<boolean>(false);
+  const removeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useSharedReducedMotionRef();
 
   // Concurrency, auth-isolation, and unmount safety refs
   const isMountedRef = useRef<boolean>(true);
@@ -57,25 +61,53 @@ export default function SaveScreen() {
   const fetchSeqRef = useRef<number>(0);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const showColdSkeleton = !hasLoadedOnce && savedGuides.length === 0;
+
   useEffect(() => {
     isMountedRef.current = true;
-
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        reduceMotionRef.current = Boolean(enabled);
-      })
-      .catch(() => {});
 
     return () => {
       isMountedRef.current = false;
       fadeAnimRef.current?.stop();
       fadeAnimRef.current = null;
+      removeAnimRef.current?.stop();
+      removeAnimRef.current = null;
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
     };
   }, []);
+
+  // Subtle native-driver pulse on initial cold skeleton only; stops immediately once data arrives
+  useEffect(() => {
+    if (!showColdSkeleton || reduceMotionRef.current) {
+      skeletonPulse.setValue(0.85);
+      return;
+    }
+
+    skeletonPulse.setValue(0.5);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonPulse, {
+          toValue: 0.92,
+          duration: MOTION.skeletonPulse,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(skeletonPulse, {
+          toValue: 0.5,
+          duration: MOTION.skeletonPulse,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [reduceMotionRef, showColdSkeleton, skeletonPulse]);
 
   const revealListOnce = useCallback(() => {
     if (hasAnimatedInitialRevealRef.current) {
@@ -194,19 +226,47 @@ export default function SaveScreen() {
   };
 
   const handleConfirmDelete = async () => {
-    if (itemToDelete) {
-      const targetId = itemToDelete.id;
-      setItemToDelete(null);
-      // Optimistic UI update
-      setSavedGuides((prev) => prev.filter((g) => g.id !== targetId));
-      showToast('Delete Successfully');
+    if (!itemToDelete) return;
+    const targetId = itemToDelete.id;
+    setItemToDelete(null);
+
+    const persistRemoval = async () => {
       try {
         await removeSavedSolution(targetId);
       } catch (err) {
         console.warn('[SaveScreen] Remove error:', err);
         loadSavedGuides();
       }
+    };
+
+    if (reduceMotionRef.current) {
+      setSavedGuides((prev) => prev.filter((g) => g.id !== targetId));
+      showToast('Delete Successfully');
+      await persistRemoval();
+      return;
     }
+
+    setRemovingId(targetId);
+    removeAnimRef.current?.stop();
+    removeAnim.setValue(1);
+    const removePromise = persistRemoval();
+
+    const anim = Animated.timing(removeAnim, {
+      toValue: 0,
+      duration: 160,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    removeAnimRef.current = anim;
+    anim.start(() => {
+      if (!isMountedRef.current) return;
+      setSavedGuides((prev) => prev.filter((g) => g.id !== targetId));
+      setRemovingId(null);
+      removeAnim.setValue(1);
+      showToast('Delete Successfully');
+    });
+
+    await removePromise;
   };
 
   const handleGoBack = () => {
@@ -220,7 +280,9 @@ export default function SaveScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={handleGoBack}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
@@ -228,7 +290,7 @@ export default function SaveScreen() {
           hitSlop={6}
         >
           <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
-        </Pressable>
+        </ScalePressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           Save List
         </Text>
@@ -252,8 +314,11 @@ export default function SaveScreen() {
           Track your ongoing fixes, checklists, and saved AI guides.
         </Text>
 
-        {!hasLoadedOnce && savedGuides.length === 0 ? (
-          <View style={styles.guidesList} accessibilityLabel="Loading saved guides">
+        {showColdSkeleton ? (
+          <Animated.View
+            style={[styles.guidesList, { opacity: skeletonPulse }]}
+            accessibilityLabel="Loading saved guides"
+          >
             {SKELETON_CARD_IDS.map((skeletonId) => (
               <View key={skeletonId} style={styles.guideCard}>
                 <View style={styles.cardMainPressable}>
@@ -272,7 +337,7 @@ export default function SaveScreen() {
                 </View>
               </View>
             ))}
-          </View>
+          </Animated.View>
         ) : savedGuides.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconCircle}>
@@ -282,87 +347,112 @@ export default function SaveScreen() {
             <Text style={styles.emptySubtitle}>
               When you generate a solution or checklist, tap the bookmark icon to save it here.
             </Text>
-            <Pressable
+            <ScalePressable
+              scaleTo={0.97}
+              cooldownMs={350}
               onPress={() => router.push('/ask-ai')}
               style={({ pressed }) => [styles.emptyExploreButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Create a Plan with AI"
             >
               <Text style={styles.emptyExploreButtonText}>Create a Plan with AI</Text>
-            </Pressable>
+            </ScalePressable>
           </View>
         ) : (
           <Animated.View style={[styles.guidesList, { opacity: listOpacity }]}>
-            {savedGuides.map((guide) => (
-              <View key={guide.id} style={styles.guideCard}>
-                {/* Main Card Clickable Body */}
-                <Pressable
-                  onPress={() => handleOpenGuide(guide)}
-                  style={({ pressed }) => [styles.cardMainPressable, pressed && styles.cardPressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open guide ${guide.title}`}
+            {savedGuides.map((guide) => {
+              const isRemoving = removingId === guide.id;
+              return (
+                <Animated.View
+                  key={guide.id}
+                  style={[
+                    styles.guideCard,
+                    isRemoving && {
+                      opacity: removeAnim,
+                      transform: [
+                        {
+                          scale: removeAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.96, 1],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
                 >
-                  {/* Thumbnail */}
-                  <View style={styles.thumbnailWrapper}>
-                    <Image
-                      source={getCategoryIllustration(guide.category)}
-                      style={styles.thumbnail}
-                      resizeMode="contain"
-                    />
-                  </View>
-
-                  {/* Info */}
-                  <View style={styles.cardInfo}>
-                    <Text style={styles.guideTitle} numberOfLines={2}>
-                      {guide.title}
-                    </Text>
-
-                    {/* Badges */}
-                    <View style={styles.badgesRow}>
-                      {guide.solution?.isInternetSearch && (
-                        <View style={[styles.tagBadge, styles.webTagBadge]}>
-                          <Ionicons name="globe-outline" size={10} color="#0F766E" style={{ marginRight: 3 }} />
-                          <Text style={styles.webTagText}>Web</Text>
-                        </View>
-                      )}
-                      <View style={styles.tagBadge}>
-                        <Text style={styles.tagText}>{guide.outputFormat}</Text>
-                      </View>
-                      <View style={[styles.tagBadge, styles.difficultyBadge]}>
-                        <Text style={styles.difficultyText}>{guide.responseLevel}</Text>
-                      </View>
-                      <Text style={styles.timeText}>{guide.timeEstimate}</Text>
+                  {/* Main Card Clickable Body */}
+                  <ScalePressable
+                    scaleTo={0.98}
+                    cooldownMs={350}
+                    onPress={() => handleOpenGuide(guide)}
+                    style={({ pressed }) => [styles.cardMainPressable, pressed && styles.cardPressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open guide ${guide.title}`}
+                  >
+                    {/* Thumbnail */}
+                    <View style={styles.thumbnailWrapper}>
+                      <Image
+                        source={getCategoryIllustration(guide.category)}
+                        style={styles.thumbnail}
+                        resizeMode="contain"
+                      />
                     </View>
 
-                    {/* Progress Bar */}
-                    <View style={styles.progressContainer}>
-                      <View style={styles.progressBarTrack}>
-                        <View
-                          style={[
-                            styles.progressBarFill,
-                            { width: `${guide.progressPercent}%` },
-                          ]}
-                        />
-                      </View>
-                      <Text style={styles.progressLabel}>
-                        {guide.progressPercent}% Complete
+                    {/* Info */}
+                    <View style={styles.cardInfo}>
+                      <Text style={styles.guideTitle} numberOfLines={2}>
+                        {guide.title}
                       </Text>
-                    </View>
-                  </View>
-                </Pressable>
 
-                {/* Sibling Delete Action (Not nested) */}
-                <Pressable
-                  onPress={() => setItemToDelete(guide)}
-                  style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Delete ${guide.title}`}
-                >
-                  <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
-                </Pressable>
-              </View>
-            ))}
+                      {/* Badges */}
+                      <View style={styles.badgesRow}>
+                        {guide.solution?.isInternetSearch && (
+                          <View style={[styles.tagBadge, styles.webTagBadge]}>
+                            <Ionicons name="globe-outline" size={10} color="#0F766E" style={{ marginRight: 3 }} />
+                            <Text style={styles.webTagText}>Web</Text>
+                          </View>
+                        )}
+                        <View style={styles.tagBadge}>
+                          <Text style={styles.tagText}>{guide.outputFormat}</Text>
+                        </View>
+                        <View style={[styles.tagBadge, styles.difficultyBadge]}>
+                          <Text style={styles.difficultyText}>{guide.responseLevel}</Text>
+                        </View>
+                        <Text style={styles.timeText}>{guide.timeEstimate}</Text>
+                      </View>
+
+                      {/* Progress Bar */}
+                      <View style={styles.progressContainer}>
+                        <View style={styles.progressBarTrack}>
+                          <View
+                            style={[
+                              styles.progressBarFill,
+                              { width: `${guide.progressPercent}%` },
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.progressLabel}>
+                          {guide.progressPercent}% Complete
+                        </Text>
+                      </View>
+                    </View>
+                  </ScalePressable>
+
+                  {/* Sibling Delete Action (Not nested) */}
+                  <ScalePressable
+                    containerStyle={styles.deleteButtonSlot}
+                    scaleTo={0.92}
+                    onPress={() => setItemToDelete(guide)}
+                    style={({ pressed }) => [styles.deleteButton, pressed && styles.pressed]}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${guide.title}`}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
+                  </ScalePressable>
+                </Animated.View>
+              );
+            })}
           </Animated.View>
         )}
       </ScrollView>
@@ -391,23 +481,26 @@ export default function SaveScreen() {
               </View>
             )}
 
-            <Pressable
+            <ScalePressable
+              containerStyle={styles.fullWidth}
+              scaleTo={0.97}
               onPress={handleConfirmDelete}
               style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Confirm delete"
             >
               <Text style={styles.deletePrimaryText}>Remove Guide</Text>
-            </Pressable>
+            </ScalePressable>
 
-            <Pressable
+            <ScalePressable
+              scaleTo={0.96}
               onPress={() => setItemToDelete(null)}
               style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Cancel delete"
             >
               <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
+            </ScalePressable>
           </View>
         </View>
       </Modal>
@@ -512,12 +605,17 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingRight: 28, // Room for delete icon on the top right
   },
-  deleteButton: {
+  deleteButtonSlot: {
     position: 'absolute',
     top: 14,
     right: 14,
-    padding: 6,
     zIndex: 10,
+  },
+  deleteButton: {
+    padding: 6,
+  },
+  fullWidth: {
+    width: '100%',
   },
   thumbnailWrapper: {
     width: 64,

@@ -1,9 +1,14 @@
-import React, { useRef, useState } from 'react';
+import ScalePressable from '@/components/scale-pressable';
+import { FigmaColors } from '@/constants/theme';
+import { Ionicons } from '@expo/vector-icons';
+import { Image as ExpoImage } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import { useRouter } from 'expo-router';
+import { useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,12 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Image as ExpoImage } from 'expo-image';
-import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { FigmaColors } from '@/constants/theme';
 
 export const ISSUE_CATEGORIES = [
   'AI Answer Problem',
@@ -162,7 +162,9 @@ export default function ReportProblemScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Header matching Settings screen */}
       <View style={[styles.header, isCompactWidth && styles.headerCompact]}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={handleGoBack}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
@@ -170,7 +172,7 @@ export default function ReportProblemScreen() {
           hitSlop={6}
         >
           <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
-        </Pressable>
+        </ScalePressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           Report a Problem
         </Text>
@@ -221,8 +223,9 @@ export default function ReportProblemScreen() {
               {ISSUE_CATEGORIES.map((category) => {
                 const isSelected = selectedCategory === category;
                 return (
-                  <Pressable
+                  <ScalePressable
                     key={category}
+                    scaleTo={0.96}
                     onPress={() => handleSelectCategory(category)}
                     style={({ pressed }) => [
                       styles.categoryChip,
@@ -241,7 +244,7 @@ export default function ReportProblemScreen() {
                     >
                       {category}
                     </Text>
-                  </Pressable>
+                  </ScalePressable>
                 );
               })}
             </View>
@@ -290,7 +293,8 @@ export default function ReportProblemScreen() {
                   <Text style={styles.attachmentTitle}>Screenshot attached</Text>
                   <Text style={styles.attachmentSubtitle}>Ready for optional review</Text>
                 </View>
-                <Pressable
+                <ScalePressable
+                  scaleTo={0.92}
                   onPress={handleRemoveScreenshot}
                   style={({ pressed }) => [styles.removeButton, pressed && styles.pressed]}
                   accessibilityRole="button"
@@ -298,10 +302,12 @@ export default function ReportProblemScreen() {
                   hitSlop={8}
                 >
                   <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
-                </Pressable>
+                </ScalePressable>
               </View>
             ) : (
-              <Pressable
+              <ScalePressable
+                scaleTo={0.98}
+                cooldownMs={350}
                 onPress={handleAttachScreenshot}
                 style={({ pressed }) => [styles.attachButton, pressed && styles.pressed]}
                 accessibilityRole="button"
@@ -309,7 +315,7 @@ export default function ReportProblemScreen() {
               >
                 <Ionicons name="image-outline" size={20} color="#17A697" />
                 <Text style={styles.attachButtonText}>Choose Screenshot from Gallery</Text>
-              </Pressable>
+              </ScalePressable>
             )}
           </View>
 
@@ -339,7 +345,8 @@ export default function ReportProblemScreen() {
           )}
 
           {/* Submit Report Button */}
-          <Pressable
+          <ScalePressable
+            scaleTo={0.97}
             onPress={handleSubmit}
             disabled={isSubmitting}
             style={({ pressed }) => [
@@ -354,7 +361,7 @@ export default function ReportProblemScreen() {
             <Text style={styles.submitButtonText}>
               {isSubmitting ? 'Checking...' : 'Submit Report'}
             </Text>
-          </Pressable>
+          </ScalePressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

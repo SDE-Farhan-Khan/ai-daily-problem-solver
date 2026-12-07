@@ -1,3 +1,11 @@
+import AccordionCollapse from '@/components/accordion-collapse';
+import ScalePressable from '@/components/scale-pressable';
+import {
+  getCachedReducedMotion,
+  MOTION,
+  subscribeReducedMotion,
+  useSharedReducedMotionRef,
+} from '@/constants/motion';
 import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
 import { getConversationById } from '@/services/history-service';
 import { resolveReadableImageUri } from '@/services/image-persistence-service';
@@ -20,25 +28,89 @@ import { Image as ExpoImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   Animated,
   Easing,
-  LayoutAnimation,
   Linking,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  UIManager,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
+interface AnimatedStepCheckboxProps {
+  completed: boolean;
+  onPress: () => void;
+}
+
+function AnimatedStepCheckbox({ completed, onPress }: AnimatedStepCheckboxProps) {
+  const [scaleAnim] = useState(() => new Animated.Value(1));
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useSharedReducedMotionRef();
+  const prevCompletedRef = useRef(completed);
+
+  useEffect(() => {
+    if (prevCompletedRef.current === completed) return;
+    prevCompletedRef.current = completed;
+
+    animRef.current?.stop();
+    if (reduceMotionRef.current) {
+      scaleAnim.setValue(1);
+      return;
+    }
+
+    const anim = Animated.sequence([
+      Animated.timing(scaleAnim, {
+        toValue: completed ? 0.86 : 0.92,
+        duration: 65,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(scaleAnim, {
+        toValue: completed ? 1.08 : 1,
+        duration: 90,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      ...(completed
+        ? [
+            Animated.timing(scaleAnim, {
+              toValue: 1,
+              duration: 75,
+              easing: Easing.out(Easing.quad),
+              useNativeDriver: true,
+            }),
+          ]
+        : []),
+    ]);
+    animRef.current = anim;
+    anim.start();
+  }, [completed, reduceMotionRef, scaleAnim]);
+
+  useEffect(() => {
+    return () => {
+      animRef.current?.stop();
+      animRef.current = null;
+    };
+  }, []);
+
+  return (
+    <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
+      <Pressable
+        onPress={onPress}
+        style={[styles.checkbox, completed && styles.checkboxChecked]}
+        hitSlop={8}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: completed }}
+      >
+        {completed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+      </Pressable>
+    </Animated.View>
+  );
 }
 
 interface VideoSearchItem {
@@ -260,6 +332,7 @@ export default function ResultScreen() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const exportInFlightRef = useRef(false);
   const shareInFlightRef = useRef(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const problemPrompt =
     activeSolution?.originalQuestion ||
@@ -296,51 +369,54 @@ export default function ResultScreen() {
   const troubleshootingData = activeSolution?.troubleshooting || [];
   const hasTroubleshooting = troubleshootingData.length > 0;
 
-  // One-time native-driver entrance animation for ONLY the first main AI answer card (Card 2: Direct Answer)
+  // Preserved Phase 4.1: One-time native-driver entrance animation for Card 2 (Direct Answer),
+  // extended with subtle staggered entrances (50ms spacing) for the next visible top sections only.
   const [answerCardOpacity] = useState(() => new Animated.Value(0));
   const [answerCardTranslateY] = useState(() => new Animated.Value(12));
+  const [secondaryAnims] = useState(() =>
+    [0, 1, 2].map(() => ({
+      opacity: new Animated.Value(1),
+      translateY: new Animated.Value(0),
+    }))
+  );
   const animatedAnswerKeyRef = useRef<string | null>(null);
   const answerEntranceAnimRef = useRef<Animated.CompositeAnimation | null>(null);
-  const reduceMotionRef = useRef(false);
+  const reduceMotionRef = useRef(getCachedReducedMotion());
 
   useEffect(() => {
-    let mounted = true;
-
-    const snapAnswerCardVisible = () => {
+    const snapSectionsVisible = () => {
       answerEntranceAnimRef.current?.stop();
       answerEntranceAnimRef.current = null;
       answerCardOpacity.setValue(1);
       answerCardTranslateY.setValue(0);
+      secondaryAnims.forEach((slot) => {
+        slot.opacity.setValue(1);
+        slot.translateY.setValue(0);
+      });
     };
 
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (!mounted) return;
-        reduceMotionRef.current = Boolean(enabled);
-        if (enabled) {
-          snapAnswerCardVisible();
-        }
-      })
-      .catch(() => {});
+    reduceMotionRef.current = getCachedReducedMotion();
+    if (reduceMotionRef.current) {
+      snapSectionsVisible();
+    }
 
-    const subscription = AccessibilityInfo.addEventListener(
-      'reduceMotionChanged',
-      (enabled) => {
-        if (!mounted) return;
-        reduceMotionRef.current = Boolean(enabled);
-        if (enabled) {
-          snapAnswerCardVisible();
-        }
+    const unsubscribe = subscribeReducedMotion((enabled) => {
+      reduceMotionRef.current = enabled;
+      if (enabled) {
+        snapSectionsVisible();
       }
-    );
+    });
 
     return () => {
-      mounted = false;
-      subscription?.remove();
+      unsubscribe();
       answerEntranceAnimRef.current?.stop();
       answerEntranceAnimRef.current = null;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
     };
-  }, [answerCardOpacity, answerCardTranslateY]);
+  }, [answerCardOpacity, answerCardTranslateY, secondaryAnims]);
 
   const answerAnimationKey = directAnswer
     ? activeSolution?.requestId || params.solutionId || directAnswer
@@ -348,6 +424,10 @@ export default function ResultScreen() {
 
   useEffect(() => {
     if (!answerAnimationKey) {
+      secondaryAnims.forEach((slot) => {
+        slot.opacity.setValue(1);
+        slot.translateY.setValue(0);
+      });
       return;
     }
     if (animatedAnswerKeyRef.current === answerAnimationKey) {
@@ -361,13 +441,22 @@ export default function ResultScreen() {
     if (reduceMotionRef.current) {
       answerCardOpacity.setValue(1);
       answerCardTranslateY.setValue(0);
+      secondaryAnims.forEach((slot) => {
+        slot.opacity.setValue(1);
+        slot.translateY.setValue(0);
+      });
       return;
     }
 
+    // Phase 4.1 preserved exact start values for Card 2 (Direct Answer)
     answerCardOpacity.setValue(0);
     answerCardTranslateY.setValue(12);
+    secondaryAnims.forEach((slot) => {
+      slot.opacity.setValue(0);
+      slot.translateY.setValue(10);
+    });
 
-    const anim = Animated.parallel([
+    const card2Entrance = Animated.parallel([
       Animated.timing(answerCardOpacity, {
         toValue: 1,
         duration: 300,
@@ -382,21 +471,48 @@ export default function ResultScreen() {
       }),
     ]);
 
+    const secondaryEntrances = secondaryAnims.map((slot, index) =>
+      Animated.sequence([
+        Animated.delay(MOTION.cardStagger * (index + 1)),
+        Animated.parallel([
+          Animated.timing(slot.opacity, {
+            toValue: 1,
+            duration: MOTION.cardEntrance,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(slot.translateY, {
+            toValue: 0,
+            duration: MOTION.cardEntrance,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+      ])
+    );
+
+    const anim = Animated.parallel([card2Entrance, ...secondaryEntrances]);
+
     answerEntranceAnimRef.current = anim;
     anim.start(({ finished }) => {
       if (finished && answerEntranceAnimRef.current === anim) {
         answerEntranceAnimRef.current = null;
       }
     });
-  }, [answerAnimationKey, answerCardOpacity, answerCardTranslateY]);
+  }, [answerAnimationKey, answerCardOpacity, answerCardTranslateY, secondaryAnims]);
 
   const showToast = (msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2500);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2500);
   };
 
   const toggleTrouble = (idx: number) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setOpenTroubles((prev) => ({ ...prev, [idx]: !prev[idx] }));
   };
 
@@ -413,7 +529,6 @@ export default function ResultScreen() {
   };
 
   const toggleStepExpand = (id: string) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setSteps((prev) =>
       prev.map((s) => (s.id === id ? { ...s, expanded: !s.expanded } : s))
     );
@@ -569,7 +684,9 @@ export default function ResultScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Top Header & Action Suite */}
       <View style={styles.header}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={() => {
             if (router.canGoBack()) {
               router.back();
@@ -577,12 +694,12 @@ export default function ResultScreen() {
               router.navigate('/ask-ai');
             }
           }}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressedOpacity]}
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
           <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
-        </Pressable>
+        </ScalePressable>
 
         <View style={styles.headerTitleContainer}>
           <Text style={styles.headerTitle}>{headerTitle}</Text>
@@ -591,12 +708,13 @@ export default function ResultScreen() {
 
         {/* Action Suite (Checkmark/Save, PDF, Share) */}
         <View style={styles.actionSuite}>
-          <Pressable
+          <ScalePressable
+            scaleTo={0.92}
             onPress={handleSaveToggle}
             style={({ pressed }) => [
               styles.headerIconButton,
               isSaved && styles.headerIconButtonSaved,
-              pressed && styles.pressed,
+              pressed && styles.pressedOpacity,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Save plan"
@@ -606,15 +724,16 @@ export default function ResultScreen() {
               size={24}
               color={isSaved ? FigmaColors.primary : FigmaColors.text}
             />
-          </Pressable>
+          </ScalePressable>
 
-          <Pressable
+          <ScalePressable
+            scaleTo={0.92}
             onPress={handleExportPdf}
             disabled={isExportingPdf}
             style={({ pressed }) => [
               styles.headerIconButton,
               isExportingPdf && styles.headerIconButtonBusy,
-              pressed && styles.pressed,
+              pressed && styles.pressedOpacity,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Export PDF"
@@ -625,22 +744,23 @@ export default function ResultScreen() {
             ) : (
               <Ionicons name="document-text-outline" size={24} color={FigmaColors.text} />
             )}
-          </Pressable>
+          </ScalePressable>
 
-          <Pressable
+          <ScalePressable
+            scaleTo={0.92}
             onPress={handleShare}
             disabled={isSharing}
             style={({ pressed }) => [
               styles.headerIconButton,
               isSharing && styles.headerIconButtonBusy,
-              pressed && styles.pressed,
+              pressed && styles.pressedOpacity,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Share plan"
             accessibilityState={{ busy: isSharing, disabled: isSharing }}
           >
             <Ionicons name="share-outline" size={22} color={FigmaColors.text} />
-          </Pressable>
+          </ScalePressable>
         </View>
       </View>
 
@@ -729,7 +849,15 @@ export default function ResultScreen() {
 
         {/* Card 3: Key Highlights / Takeaways (For conceptual or explanatory responses) */}
         {keyPointsData.length > 0 && (
-          <View style={styles.card}>
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                opacity: secondaryAnims[0].opacity,
+                transform: [{ translateY: secondaryAnims[0].translateY }],
+              },
+            ]}
+          >
             <Text style={styles.cardSectionTitle}>Key Takeaways</Text>
             <View style={styles.keyPointsList}>
               {keyPointsData.map((point, idx) => (
@@ -744,12 +872,20 @@ export default function ResultScreen() {
                 </View>
               ))}
             </View>
-          </View>
+          </Animated.View>
         )}
 
         {/* Card 4: Most likely cause (Conditional: troubleshooting / how-to) */}
         {hasLikelyCause && likelyCause && (
-          <View style={styles.card}>
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                opacity: secondaryAnims[0].opacity,
+                transform: [{ translateY: secondaryAnims[0].translateY }],
+              },
+            ]}
+          >
             <Text style={styles.cardSectionTitle}>Most likely cause</Text>
             <View style={styles.causeHeadlineRow}>
               <Ionicons name="water" size={22} color="#38BDF8" style={{ marginRight: 8 }} />
@@ -757,10 +893,7 @@ export default function ResultScreen() {
             </View>
 
             <Pressable
-              onPress={() => {
-                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                setIsWhyExpanded(!isWhyExpanded);
-              }}
+              onPress={() => setIsWhyExpanded((prev) => !prev)}
               style={styles.expandLinkRow}
             >
               <Text style={styles.expandLinkText}>Why this happens</Text>
@@ -771,17 +904,25 @@ export default function ResultScreen() {
               />
             </Pressable>
 
-            {isWhyExpanded && (
+            <AccordionCollapse expanded={isWhyExpanded} duration={MOTION.accordion}>
               <View style={styles.whyExpandedBox}>
                 <Text style={styles.whyExpandedText}>{likelyCause.explanation}</Text>
               </View>
-            )}
-          </View>
+            </AccordionCollapse>
+          </Animated.View>
         )}
 
         {/* Card 5: Tools & Materials (Conditional: only when items are needed) */}
         {hasTools && (
-          <View style={styles.card}>
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                opacity: secondaryAnims[1].opacity,
+                transform: [{ translateY: secondaryAnims[1].translateY }],
+              },
+            ]}
+          >
             <Text style={styles.cardSectionTitle}>Tools & Materials</Text>
 
             <View style={styles.toolsList}>
@@ -804,12 +945,20 @@ export default function ResultScreen() {
                 </View>
               ))}
             </View>
-          </View>
+          </Animated.View>
         )}
 
         {/* Card 6: Step-by-Step Guided Plan (Conditional: only when steps exist) */}
         {hasSteps && (
-          <View style={styles.card}>
+          <Animated.View
+            style={[
+              styles.card,
+              {
+                opacity: secondaryAnims[2].opacity,
+                transform: [{ translateY: secondaryAnims[2].translateY }],
+              },
+            ]}
+          >
             <Text style={styles.cardSectionTitle}>
               {activeFormat === 'Checklist' ? 'Action Checklist' : 'Step-by-Step Guided Plan'}
             </Text>
@@ -820,14 +969,11 @@ export default function ResultScreen() {
                   {idx > 0 && <View style={styles.stepSeparator} />}
 
                   <View style={styles.stepHeaderRow}>
-                    {/* Interactive Checkbox */}
-                    <Pressable
+                    {/* Interactive Checkbox with crisp spring pop */}
+                    <AnimatedStepCheckbox
+                      completed={step.completed}
                       onPress={() => toggleStepCheckbox(step.id)}
-                      style={[styles.checkbox, step.completed && styles.checkboxChecked]}
-                      hitSlop={8}
-                    >
-                      {step.completed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
-                    </Pressable>
+                    />
 
                     {/* Step Title & Trigger */}
                     <View style={styles.stepTitleContainer}>
@@ -853,17 +999,19 @@ export default function ResultScreen() {
                         </Pressable>
                       )}
 
-                      {step.detail && step.expanded && (
-                        <View style={styles.stepDetailCard}>
-                          <Text style={styles.stepDetailText}>{step.detail}</Text>
-                        </View>
+                      {step.detail && (
+                        <AccordionCollapse expanded={Boolean(step.expanded)} duration={MOTION.accordion}>
+                          <View style={styles.stepDetailCard}>
+                            <Text style={styles.stepDetailText}>{step.detail}</Text>
+                          </View>
+                        </AccordionCollapse>
                       )}
                     </View>
                   </View>
                 </View>
               ))}
             </View>
-          </View>
+          </Animated.View>
         )}
 
         {/* Card 7: Safety & Cautions (Conditional: only when real hazards exist) */}
@@ -905,11 +1053,11 @@ export default function ResultScreen() {
                       color={FigmaColors.textSecondary}
                     />
                   </Pressable>
-                  {isOpen && (
+                  <AccordionCollapse expanded={isOpen} duration={MOTION.accordion}>
                     <View style={styles.troubleContent}>
                       <Text style={styles.troubleBodyText}>{item.answer}</Text>
                     </View>
-                  )}
+                  </AccordionCollapse>
                 </View>
               );
             })}
@@ -932,10 +1080,12 @@ export default function ResultScreen() {
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.videoScroll}>
               {videoSearches.map((item) => (
-                <Pressable
+                <ScalePressable
                   key={item.id}
+                  scaleTo={0.97}
+                  cooldownMs={400}
                   onPress={() => handleOpenYouTubeSearch(item.query)}
-                  style={({ pressed }) => [styles.videoCard, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.videoCard, pressed && styles.pressedOpacity]}
                   accessibilityRole="button"
                   accessibilityLabel={`Search YouTube for ${item.title}`}
                 >
@@ -949,7 +1099,7 @@ export default function ResultScreen() {
                   <Text style={styles.videoCardSubtext} numberOfLines={1}>
                     Search YouTube ↗
                   </Text>
-                </Pressable>
+                </ScalePressable>
               ))}
             </ScrollView>
           </View>
@@ -967,8 +1117,10 @@ export default function ResultScreen() {
             </Text>
             <View style={styles.webSourcesList}>
               {activeSolution.webSources.map((source, idx) => (
-                <Pressable
+                <ScalePressable
                   key={`web-source-${idx}`}
+                  scaleTo={0.98}
+                  cooldownMs={400}
                   onPress={() => {
                     if (source.url) {
                       Linking.openURL(source.url).catch((err) =>
@@ -976,7 +1128,7 @@ export default function ResultScreen() {
                       );
                     }
                   }}
-                  style={({ pressed }) => [styles.webSourceCard, pressed && styles.pressed]}
+                  style={({ pressed }) => [styles.webSourceCard, pressed && styles.pressedOpacity]}
                   accessibilityRole="link"
                   accessibilityLabel={source.title}
                 >
@@ -992,16 +1144,17 @@ export default function ResultScreen() {
                     </Text>
                   </View>
                   <Ionicons name="chevron-forward" size={16} color={FigmaColors.textMuted} />
-                </Pressable>
+                </ScalePressable>
               ))}
             </View>
           </View>
         )}
 
         {/* Bottom CTA to Save */}
-        <Pressable
+        <ScalePressable
+          scaleTo={0.97}
           onPress={handleSaveToggle}
-          style={({ pressed }) => [styles.bottomActionSaveButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.bottomActionSaveButton, pressed && styles.pressedOpacity]}
         >
           <Ionicons
             name={isSaved ? 'bookmark' : 'bookmark-outline'}
@@ -1012,7 +1165,7 @@ export default function ResultScreen() {
           <Text style={styles.bottomActionSaveText}>
             {isSaved ? 'Saved to Your Save List' : 'Save Solution to Save List'}
           </Text>
-        </Pressable>
+        </ScalePressable>
       </ScrollView>
 
       {/* Toast Notification Pill */}
@@ -1568,5 +1721,8 @@ const styles = StyleSheet.create({
   pressed: {
     opacity: 0.85,
     transform: [{ scale: 0.98 }],
+  },
+  pressedOpacity: {
+    opacity: 0.88,
   },
 });

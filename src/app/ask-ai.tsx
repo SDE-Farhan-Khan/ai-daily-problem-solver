@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  AccessibilityInfo,
   View,
   Text,
   StyleSheet,
@@ -11,13 +10,19 @@ import {
   Platform,
   Keyboard,
   KeyboardAvoidingView,
-  LayoutAnimation,
   Animated,
   Easing,
   Alert,
-  UIManager,
   useWindowDimensions,
 } from 'react-native';
+import Reanimated, {
+  cancelAnimation,
+  Easing as ReanimatedEasing,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { Image as ExpoImage } from 'expo-image';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -30,6 +35,7 @@ import {
   setAudioModeAsync,
 } from 'expo-audio';
 import { FigmaColors, BottomTabInset, Shadows } from '@/constants/theme';
+import { MOTION, useSharedReducedMotion } from '@/constants/motion';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
 import { transcribeAudioFile, WebSpeechRecognizer } from '@/services/voice-service';
 import { useNetworkConnectivity } from '@/services/network-service';
@@ -37,10 +43,9 @@ import { setLatestImageUri } from '@/services/solution-store';
 import { persistAttachedImage } from '@/services/image-persistence-service';
 import PurchaseOptionsBottomSheet from '@/components/purchase-options-bottom-sheet';
 import ScalePressable from '@/components/scale-pressable';
+import AccordionCollapse from '@/components/accordion-collapse';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
+const REANIMATED_EASE_OUT_CUBIC = ReanimatedEasing.out(ReanimatedEasing.cubic);
 
 type ToneOption = 'Simple' | 'Detailed' | 'Expert';
 type OutputOption = 'Steps' | 'Checklist' | 'Other';
@@ -58,36 +63,39 @@ function AnimatedChoicePill({
   reduceMotion,
   onPress,
 }: AnimatedChoicePillProps) {
-  const [selectAnim] = useState(() => new Animated.Value(isSelected ? 1 : 0));
-  const animRef = useRef<Animated.CompositeAnimation | null>(null);
+  const selectProgress = useSharedValue(isSelected ? 1 : 0);
 
   useEffect(() => {
-    animRef.current?.stop();
+    const target = isSelected ? 1 : 0;
     if (reduceMotion) {
-      selectAnim.setValue(isSelected ? 1 : 0);
+      cancelAnimation(selectProgress);
+      selectProgress.value = target;
       return;
     }
-    const anim = Animated.timing(selectAnim, {
-      toValue: isSelected ? 1 : 0,
-      duration: 180,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+    selectProgress.value = withTiming(target, {
+      duration: MOTION.selection,
+      easing: REANIMATED_EASE_OUT_CUBIC,
     });
-    animRef.current = anim;
-    anim.start();
-    return () => {
-      anim.stop();
-    };
-  }, [isSelected, reduceMotion, selectAnim]);
+  }, [isSelected, reduceMotion, selectProgress]);
 
-  const backgroundColor = selectAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['#FFFFFF', '#1BAA9C'],
-  });
-  const borderColor = selectAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['#DFE3E4', '#1BAA9C'],
-  });
+  useEffect(() => {
+    return () => {
+      cancelAnimation(selectProgress);
+    };
+  }, [selectProgress]);
+
+  const pillAnimatedStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      selectProgress.value,
+      [0, 1],
+      ['#FFFFFF', '#1BAA9C']
+    ),
+    borderColor: interpolateColor(
+      selectProgress.value,
+      [0, 1],
+      ['#DFE3E4', '#1BAA9C']
+    ),
+  }));
 
   return (
     <ScalePressable
@@ -99,12 +107,7 @@ function AnimatedChoicePill({
       accessibilityState={{ selected: isSelected, checked: isSelected }}
       accessibilityLabel={label}
     >
-      <Animated.View
-        style={[
-          styles.choicePill,
-          { backgroundColor, borderColor },
-        ]}
-      >
+      <Reanimated.View style={[styles.choicePill, pillAnimatedStyle]}>
         <Text
           style={[
             styles.choicePillText,
@@ -113,7 +116,7 @@ function AnimatedChoicePill({
         >
           {label}
         </Text>
-      </Animated.View>
+      </Reanimated.View>
     </ScalePressable>
   );
 }
@@ -170,12 +173,13 @@ export default function AskAIScreen() {
   const [isOptionsExpanded, setIsOptionsExpanded] = useState(true);
   const [isInternetSearch, setIsInternetSearch] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useSharedReducedMotion();
 
   // Refs for stable focus, toast cleanup, and duplicate-submit protection
   const promptInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSubmitTimeRef = useRef(0);
+  const isRemovingPhotoRef = useRef(false);
 
   // Audio recorder for native Android / mobile
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -191,30 +195,17 @@ export default function AskAIScreen() {
   const [liveTranscript, setLiveTranscript] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Built-in React Native Animated values (React Compiler safe)
+  // Built-in React Native Animated values (React Compiler safe, native-driver only)
   const [waveAnim] = useState(() => new Animated.Value(1));
   const [optionsChevronAnim] = useState(() => new Animated.Value(1));
-  const [optionsOpacityAnim] = useState(() => new Animated.Value(1));
-  const [webSearchColorAnim] = useState(() => new Animated.Value(0));
   const [photoPreviewAnim] = useState(() => new Animated.Value(0));
 
-  // Track Android Reduce Motion & soft keyboard height cleanly
+  // Reanimated 4 UI-thread value for Web Search active background interpolation
+  const webSearchProgress = useSharedValue(0);
+
+  // Track soft keyboard height cleanly
   useEffect(() => {
     let mounted = true;
-
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (mounted) {
-          setReduceMotion(Boolean(enabled));
-        }
-      })
-      .catch(() => {});
-
-    const motionSub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
-      if (mounted) {
-        setReduceMotion(Boolean(enabled));
-      }
-    });
 
     const showEvent = Platform.OS === 'android' ? 'keyboardDidShow' : 'keyboardWillShow';
     const hideEvent = Platform.OS === 'android' ? 'keyboardDidHide' : 'keyboardWillHide';
@@ -231,15 +222,15 @@ export default function AskAIScreen() {
 
     return () => {
       mounted = false;
-      motionSub?.remove();
       kbShowSub.remove();
       kbHideSub.remove();
+      cancelAnimation(webSearchProgress);
       if (toastTimerRef.current) {
         clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
     };
-  }, []);
+  }, [webSearchProgress]);
 
   // Real-time network connectivity hook
   const { isOnline, isAirplaneMode, isVerifying, verifyConnection } = useNetworkConnectivity();
@@ -263,24 +254,23 @@ export default function AskAIScreen() {
     }
   }, [isOnline, isInternetSearch, showToast]);
 
-  // Smooth Web Search active-state color transition (180ms)
+  // Smooth Reanimated UI-thread Web Search active-state color transition (190ms)
   useEffect(() => {
+    const target = isInternetSearch && isOnline ? 1 : 0;
     if (reduceMotion) {
-      webSearchColorAnim.setValue(isInternetSearch ? 1 : 0);
+      cancelAnimation(webSearchProgress);
+      webSearchProgress.value = target;
       return;
     }
-    const anim = Animated.timing(webSearchColorAnim, {
-      toValue: isInternetSearch ? 1 : 0,
-      duration: 180,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+    webSearchProgress.value = withTiming(target, {
+      duration: MOTION.selection,
+      easing: REANIMATED_EASE_OUT_CUBIC,
     });
-    anim.start();
-    return () => anim.stop();
-  }, [isInternetSearch, reduceMotion, webSearchColorAnim]);
+  }, [isInternetSearch, isOnline, reduceMotion, webSearchProgress]);
 
   // Subtle fade-in (180ms) when an image preview is attached
   useEffect(() => {
+    isRemovingPhotoRef.current = false;
     if (!attachedImage) {
       photoPreviewAnim.setValue(0);
       return;
@@ -341,50 +331,22 @@ export default function AskAIScreen() {
 
   const handleToggleOptions = useCallback(() => {
     const nextExpanded = !isOptionsExpanded;
-
-    if (!reduceMotion) {
-      LayoutAnimation.configureNext({
-        duration: 220,
-        create: {
-          type: LayoutAnimation.Types.easeInEaseOut,
-          property: LayoutAnimation.Properties.opacity,
-        },
-        update: {
-          type: LayoutAnimation.Types.easeInEaseOut,
-        },
-        delete: {
-          type: LayoutAnimation.Types.easeInEaseOut,
-          property: LayoutAnimation.Properties.opacity,
-        },
-      });
-    }
-
     setIsOptionsExpanded(nextExpanded);
 
     optionsChevronAnim.stopAnimation();
-    optionsOpacityAnim.stopAnimation();
 
     if (reduceMotion) {
       optionsChevronAnim.setValue(nextExpanded ? 1 : 0);
-      optionsOpacityAnim.setValue(nextExpanded ? 1 : 0);
       return;
     }
 
-    Animated.parallel([
-      Animated.timing(optionsChevronAnim, {
-        toValue: nextExpanded ? 1 : 0,
-        duration: 220,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(optionsOpacityAnim, {
-        toValue: nextExpanded ? 1 : 0,
-        duration: 200,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [isOptionsExpanded, reduceMotion, optionsChevronAnim, optionsOpacityAnim]);
+    Animated.timing(optionsChevronAnim, {
+      toValue: nextExpanded ? 1 : 0,
+      duration: MOTION.accordion,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [isOptionsExpanded, reduceMotion, optionsChevronAnim]);
 
   const handleClearPrompt = useCallback(() => {
     setPrompt('');
@@ -455,10 +417,29 @@ export default function AskAIScreen() {
   };
 
   const handleRemovePhoto = () => {
-    setAttachedImage(null);
-    setLatestImageUri(null);
+    if (isRemovingPhotoRef.current) return;
     setIsPhotoModalVisible(false);
-    showToast('Photo removed');
+
+    if (reduceMotion || !attachedImage) {
+      setAttachedImage(null);
+      setLatestImageUri(null);
+      showToast('Photo removed');
+      return;
+    }
+
+    isRemovingPhotoRef.current = true;
+    photoPreviewAnim.stopAnimation();
+    Animated.timing(photoPreviewAnim, {
+      toValue: 0,
+      duration: 130,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start(() => {
+      isRemovingPhotoRef.current = false;
+      setAttachedImage(null);
+      setLatestImageUri(null);
+      showToast('Photo removed');
+    });
   };
 
   const handleOpenVoice = async () => {
@@ -656,12 +637,13 @@ export default function AskAIScreen() {
     outputRange: ['0deg', '180deg'],
   });
 
-  const webSearchBackgroundColor = !isOnline
-    ? '#F5F7F8'
-    : webSearchColorAnim.interpolate({
-        inputRange: [0, 1],
-        outputRange: ['#F2F3F3', '#1BAA9C'],
-      });
+  const webSearchAnimatedStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      webSearchProgress.value,
+      [0, 1],
+      ['#F2F3F3', '#1BAA9C']
+    ),
+  }));
 
   const dynamicBottomPadding =
     keyboardHeight > 0 ? Math.min(keyboardHeight, 260) + 24 : bottomClearance;
@@ -697,7 +679,9 @@ export default function AskAIScreen() {
 
               <View style={styles.headerRightActions}>
                 {/* History Button */}
-                <Pressable
+                <ScalePressable
+                  scaleTo={0.92}
+                  cooldownMs={350}
                   onPress={() => router.push('/history')}
                   style={({ pressed }) => [styles.historyButton, pressed && styles.pressed]}
                   accessibilityRole="button"
@@ -705,7 +689,7 @@ export default function AskAIScreen() {
                   hitSlop={6}
                 >
                   <Ionicons name="time-outline" size={25} color={FigmaColors.text} />
-                </Pressable>
+                </ScalePressable>
               </View>
             </View>
 
@@ -813,12 +797,12 @@ export default function AskAIScreen() {
                       : 'Web Search: Off. Tap to turn on'
                 }
               >
-                <Animated.View
+                <Reanimated.View
                   style={[
                     styles.webSearchButton,
                     isInternetSearch && styles.webSearchButtonShadow,
                     !isOnline && styles.webSearchButtonOffline,
-                    { backgroundColor: webSearchBackgroundColor },
+                    isOnline ? webSearchAnimatedStyle : { backgroundColor: '#F5F7F8' },
                   ]}
                 >
                   <Ionicons
@@ -826,7 +810,7 @@ export default function AskAIScreen() {
                     size={22}
                     color={!isOnline ? FigmaColors.textMuted : isInternetSearch ? '#FFFFFF' : '#4B5252'}
                   />
-                </Animated.View>
+                </Reanimated.View>
               </ScalePressable>
 
               {/* Attached Photo Thumbnail inline on the action row (180ms subtle fade-in) */}
@@ -901,8 +885,8 @@ export default function AskAIScreen() {
                 </Animated.View>
               </Pressable>
 
-              {isOptionsExpanded && (
-                <Animated.View style={[styles.optionsBody, { opacity: optionsOpacityAnim }]}>
+              <AccordionCollapse expanded={isOptionsExpanded} duration={MOTION.accordion}>
+                <View style={styles.optionsBody}>
                   {/* Tone Selector */}
                   <View style={styles.optionGroup}>
                     <Text style={styles.optionGroupLabel}>Tone</Text>
@@ -936,7 +920,9 @@ export default function AskAIScreen() {
                   </View>
 
                   {/* Subtle Explore Pro Features Entry Point */}
-                  <Pressable
+                  <ScalePressable
+                    scaleTo={0.98}
+                    cooldownMs={350}
                     onPress={() => setIsPurchaseModalVisible(true)}
                     style={({ pressed }) => [styles.exploreProRow, pressed && styles.pressed]}
                     accessibilityRole="button"
@@ -947,9 +933,9 @@ export default function AskAIScreen() {
                       <Text style={styles.exploreProText}>Explore Pro Features</Text>
                     </View>
                     <Ionicons name="chevron-forward" size={15} color="#1BAA9C" />
-                  </Pressable>
-                </Animated.View>
-              )}
+                  </ScalePressable>
+                </View>
+              </AccordionCollapse>
             </View>
 
             {/* Primary CTA Button -> Compact Centered Horizontal Gradient Button */}

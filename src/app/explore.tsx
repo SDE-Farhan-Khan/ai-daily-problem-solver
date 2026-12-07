@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   View,
   Text,
   StyleSheet,
   ScrollView,
-  Pressable,
   Image,
   Platform,
   useWindowDimensions,
@@ -13,7 +14,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, BottomTabInset } from '@/constants/theme';
+import { getCachedReducedMotion, subscribeReducedMotion } from '@/constants/motion';
 import CustomBottomTabBar from '@/components/custom-bottom-tab-bar';
+import ScalePressable from '@/components/scale-pressable';
 
 interface ExploreCategory {
   id: string;
@@ -76,6 +79,65 @@ export default function ExploreScreen() {
   const horizontalPadding = isCompactWidth ? 16 : 22;
   const bottomClearance = BottomTabInset + Math.max(insets.bottom, 12) + 24;
 
+  // One-time subtle staggered entrance for the 4 category cards (45ms cadence, 240ms)
+  const [cardAnims] = useState(() =>
+    CATEGORIES.map(() => ({
+      opacity: new Animated.Value(getCachedReducedMotion() ? 1 : 0),
+      translateY: new Animated.Value(getCachedReducedMotion() ? 0 : 10),
+    }))
+  );
+  const entranceAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  useEffect(() => {
+    const snapVisible = () => {
+      entranceAnimRef.current?.stop();
+      entranceAnimRef.current = null;
+      cardAnims.forEach((item) => {
+        item.opacity.setValue(1);
+        item.translateY.setValue(0);
+      });
+    };
+
+    const unsubscribe = subscribeReducedMotion((enabled) => {
+      if (enabled) snapVisible();
+    });
+
+    if (getCachedReducedMotion()) {
+      snapVisible();
+      return () => unsubscribe();
+    }
+
+    const anim = Animated.parallel(
+      cardAnims.map((item, idx) =>
+        Animated.sequence([
+          Animated.delay(idx * 45),
+          Animated.parallel([
+            Animated.timing(item.opacity, {
+              toValue: 1,
+              duration: 240,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+            Animated.timing(item.translateY, {
+              toValue: 0,
+              duration: 240,
+              easing: Easing.out(Easing.cubic),
+              useNativeDriver: true,
+            }),
+          ]),
+        ])
+      )
+    );
+    entranceAnimRef.current = anim;
+    anim.start();
+
+    return () => {
+      unsubscribe();
+      entranceAnimRef.current?.stop();
+      entranceAnimRef.current = null;
+    };
+  }, [cardAnims]);
+
   const handleSelectCategory = (category: ExploreCategory) => {
     router.navigate({
       pathname: '/ask-ai',
@@ -90,7 +152,9 @@ export default function ExploreScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Header matching Figma Explore More */}
       <View style={[styles.header, { paddingHorizontal: horizontalPadding }]}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={() => {
             if (router.canGoBack()) {
               router.back();
@@ -98,13 +162,13 @@ export default function ExploreScreen() {
               router.replace('/');
             }
           }}
-          style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.backButton, pressed && styles.pressedOpacity]}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={10}
         >
           <Ionicons name="arrow-back" size={24} color="#3A3F40" />
-        </Pressable>
+        </ScalePressable>
         <Text style={styles.headerTitle}>Explore More</Text>
         <View style={styles.headerPlaceholder} />
       </View>
@@ -121,39 +185,49 @@ export default function ExploreScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.cardsList}>
-          {CATEGORIES.map((cat) => {
+          {CATEGORIES.map((cat, idx) => {
             const isRight = cat.align === 'right';
+            const anim = cardAnims[idx];
             return (
-              <Pressable
+              <Animated.View
                 key={cat.id}
-                onPress={() => handleSelectCategory(cat)}
-                style={({ pressed }) => [styles.categoryCard, pressed && styles.pressed]}
-                accessibilityRole="button"
-                accessibilityLabel={cat.title}
+                style={{
+                  opacity: anim.opacity,
+                  transform: [{ translateY: anim.translateY }],
+                }}
               >
-                <Image
-                  source={cat.bgImage}
-                  style={styles.cardBgImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.cardOverlayScrim} />
-
-                <View
-                  style={[
-                    styles.cardContentBlock,
-                    isRight ? styles.cardContentRight : styles.cardContentLeft,
-                  ]}
+                <ScalePressable
+                  scaleTo={0.97}
+                  cooldownMs={350}
+                  onPress={() => handleSelectCategory(cat)}
+                  style={({ pressed }) => [styles.categoryCard, pressed && styles.pressedOpacity]}
+                  accessibilityRole="button"
+                  accessibilityLabel={cat.title}
                 >
-                  <View style={styles.cardFeatureStack}>
-                    <Image
-                      source={cat.illustration}
-                      style={styles.illustration}
-                      resizeMode="contain"
-                    />
-                    <Text style={styles.cardTitle}>{cat.displayTitle}</Text>
+                  <Image
+                    source={cat.bgImage}
+                    style={styles.cardBgImage}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.cardOverlayScrim} />
+
+                  <View
+                    style={[
+                      styles.cardContentBlock,
+                      isRight ? styles.cardContentRight : styles.cardContentLeft,
+                    ]}
+                  >
+                    <View style={styles.cardFeatureStack}>
+                      <Image
+                        source={cat.illustration}
+                        style={styles.illustration}
+                        resizeMode="contain"
+                      />
+                      <Text style={styles.cardTitle}>{cat.displayTitle}</Text>
+                    </View>
                   </View>
-                </View>
-              </Pressable>
+                </ScalePressable>
+              </Animated.View>
             );
           })}
         </View>
@@ -269,8 +343,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     marginTop: 4,
   },
-  pressed: {
+  pressedOpacity: {
     opacity: 0.9,
-    transform: [{ scale: 0.985 }],
   },
 });

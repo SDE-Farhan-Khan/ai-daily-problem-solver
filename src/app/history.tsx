@@ -1,9 +1,23 @@
+import ScalePressable from '@/components/scale-pressable';
+import { MOTION, useSharedReducedMotionRef } from '@/constants/motion';
 import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
+import { auth, getCurrentUserId } from '@/services/auth';
+import {
+  ConversationHistoryItem,
+  deleteAllConversations,
+  deleteConversation,
+  getCachedConversations,
+  getConversations,
+} from '@/services/history-service';
+import { setLatestImageUri, setLatestSolution } from '@/services/solution-store';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useFocusEffect } from 'expo-router';
-import { useState, useCallback } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { onAuthStateChanged } from 'firebase/auth';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Modal,
   Platform,
   Pressable,
@@ -14,36 +28,158 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  ConversationHistoryItem,
-  getConversations,
-  deleteConversation,
-  deleteAllConversations,
-} from '@/services/history-service';
-import { setLatestSolution, setLatestImageUri } from '@/services/solution-store';
+
+const SKELETON_CARD_IDS = ['hsk-1', 'hsk-2', 'hsk-3'] as const;
 
 export default function HistoryScreen() {
   const router = useRouter();
-  const [historyItems, setHistoryItems] = useState<ConversationHistoryItem[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [initialCache] = useState(() => getCachedConversations(getCurrentUserId()));
+  const [historyItems, setHistoryItems] = useState<ConversationHistoryItem[]>(initialCache.items);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState<boolean>(initialCache.hasLoaded);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modals & Selected Item
   const [itemToDelete, setItemToDelete] = useState<ConversationHistoryItem | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [isDeleteAllModalVisible, setIsDeleteAllModalVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Subtle one-time initial fade-in (200ms) + cold skeleton pulse + removal fade
+  const [listOpacity] = useState(() => new Animated.Value(initialCache.hasLoaded ? 1 : 0));
+  const [skeletonPulse] = useState(() => new Animated.Value(0.65));
+  const [removeAnim] = useState(() => new Animated.Value(1));
+  const hasAnimatedInitialRevealRef = useRef<boolean>(initialCache.hasLoaded);
+  const fadeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const removeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useSharedReducedMotionRef();
+
+  // Concurrency, auth-isolation, and unmount safety refs
+  const isMountedRef = useRef<boolean>(true);
+  const activeUidRef = useRef<string | null>(getCurrentUserId());
+  const fetchSeqRef = useRef<number>(0);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showColdSkeleton = !hasLoadedOnce && historyItems.length === 0;
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      fadeAnimRef.current?.stop();
+      fadeAnimRef.current = null;
+      removeAnimRef.current?.stop();
+      removeAnimRef.current = null;
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showColdSkeleton || reduceMotionRef.current) {
+      skeletonPulse.setValue(0.85);
+      return;
+    }
+
+    skeletonPulse.setValue(0.5);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(skeletonPulse, {
+          toValue: 0.92,
+          duration: MOTION.skeletonPulse,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(skeletonPulse, {
+          toValue: 0.5,
+          duration: MOTION.skeletonPulse,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+    };
+  }, [reduceMotionRef, showColdSkeleton, skeletonPulse]);
+
+  const revealListOnce = useCallback(() => {
+    if (hasAnimatedInitialRevealRef.current) {
+      return;
+    }
+    hasAnimatedInitialRevealRef.current = true;
+
+    if (reduceMotionRef.current) {
+      listOpacity.setValue(1);
+      return;
+    }
+
+    fadeAnimRef.current?.stop();
+    listOpacity.setValue(0);
+    const anim = Animated.timing(listOpacity, {
+      toValue: 1,
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    fadeAnimRef.current = anim;
+    anim.start();
+  }, [listOpacity, reduceMotionRef]);
+
   const loadHistory = useCallback(async () => {
+    const requestSeq = ++fetchSeqRef.current;
+    const startUid = getCurrentUserId();
+
+    const cached = getCachedConversations(startUid);
+    if (cached.hasLoaded && isMountedRef.current) {
+      setHistoryItems(cached.items);
+      setHasLoadedOnce(true);
+      setIsRefreshing(true);
+    }
+
     try {
-      setIsLoading(true);
       const items = await getConversations();
+      const endUid = getCurrentUserId();
+
+      if (!isMountedRef.current) return;
+      if (requestSeq !== fetchSeqRef.current) return;
+      if (startUid && endUid && startUid !== endUid) return;
+
+      activeUidRef.current = endUid;
       setHistoryItems(items);
+      setHasLoadedOnce(true);
+      revealListOnce();
     } catch (err: any) {
       console.warn('[HistoryScreen] Failed to load history:', err?.message || err);
     } finally {
-      setIsLoading(false);
+      if (isMountedRef.current && requestSeq === fetchSeqRef.current) {
+        setIsRefreshing(false);
+      }
     }
-  }, []);
+  }, [revealListOnce]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!isMountedRef.current) return;
+      const nextUid = user?.uid ?? null;
+      if (nextUid !== activeUidRef.current) {
+        activeUidRef.current = nextUid;
+        fetchSeqRef.current += 1;
+        const nextCache = getCachedConversations(nextUid);
+        setHistoryItems(nextCache.items);
+        setHasLoadedOnce(nextCache.hasLoaded);
+        hasAnimatedInitialRevealRef.current = nextCache.hasLoaded;
+        listOpacity.setValue(nextCache.hasLoaded ? 1 : 0);
+        if (nextUid) {
+          loadHistory();
+        }
+      }
+    });
+    return () => unsubscribe();
+  }, [listOpacity, loadHistory]);
 
   useFocusEffect(
     useCallback(() => {
@@ -51,10 +187,18 @@ export default function HistoryScreen() {
     }, [loadHistory])
   );
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2500);
-  };
+    toastTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        setToastMessage(null);
+      }
+      toastTimerRef.current = null;
+    }, 2500);
+  }, []);
 
   const handleCopyPrompt = (text: string) => {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -80,19 +224,47 @@ export default function HistoryScreen() {
   };
 
   const handleConfirmDeleteOne = async () => {
-    if (itemToDelete) {
-      const targetId = itemToDelete.id;
-      setItemToDelete(null);
-      // Optimistic UI update
-      setHistoryItems((prev) => prev.filter((i) => i.id !== targetId));
-      showToast('Delete Successfully');
+    if (!itemToDelete) return;
+    const targetId = itemToDelete.id;
+    setItemToDelete(null);
+
+    const persistRemoval = async () => {
       try {
         await deleteConversation(targetId);
       } catch (err) {
         console.warn('[HistoryScreen] Delete single error:', err);
         loadHistory();
       }
+    };
+
+    if (reduceMotionRef.current) {
+      setHistoryItems((prev) => prev.filter((i) => i.id !== targetId));
+      showToast('Delete Successfully');
+      await persistRemoval();
+      return;
     }
+
+    setRemovingId(targetId);
+    removeAnimRef.current?.stop();
+    removeAnim.setValue(1);
+    const removePromise = persistRemoval();
+
+    const anim = Animated.timing(removeAnim, {
+      toValue: 0,
+      duration: 160,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    removeAnimRef.current = anim;
+    anim.start(() => {
+      if (!isMountedRef.current) return;
+      setHistoryItems((prev) => prev.filter((i) => i.id !== targetId));
+      setRemovingId(null);
+      removeAnim.setValue(1);
+      showToast('Delete Successfully');
+    });
+
+    await removePromise;
   };
 
   const handleConfirmDeleteAll = async () => {
@@ -116,7 +288,9 @@ export default function HistoryScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Header */}
       <View style={styles.header}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={() => {
             if (router.canGoBack()) {
               router.back();
@@ -129,22 +303,32 @@ export default function HistoryScreen() {
           accessibilityLabel="Back"
         >
           <Ionicons name="arrow-back" size={24} color={FigmaColors.text} />
-        </Pressable>
+        </ScalePressable>
 
         <Text style={styles.headerTitle}>Prompt History</Text>
 
-        {historyItems.length > 0 ? (
-          <Pressable
-            onPress={() => setIsDeleteAllModalVisible(true)}
-            style={({ pressed }) => [styles.headerTrashButton, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Delete All Prompts"
-          >
-            <Ionicons name="trash-outline" size={24} color={FigmaColors.destructive} />
-          </Pressable>
-        ) : (
-          <View style={{ width: 40 }} />
-        )}
+        <View style={styles.headerRightSlot}>
+          {isRefreshing && hasLoadedOnce && (
+            <ActivityIndicator
+              size="small"
+              color={FigmaColors.primary}
+              accessibilityLabel="Refreshing history"
+            />
+          )}
+          {historyItems.length > 0 ? (
+            <ScalePressable
+              scaleTo={0.92}
+              onPress={() => setIsDeleteAllModalVisible(true)}
+              style={({ pressed }) => [styles.headerTrashButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="Delete All Prompts"
+            >
+              <Ionicons name="trash-outline" size={24} color={FigmaColors.destructive} />
+            </ScalePressable>
+          ) : (
+            !isRefreshing && <View style={{ width: 40 }} />
+          )}
+        </View>
       </View>
 
       {/* Search Input */}
@@ -169,11 +353,27 @@ export default function HistoryScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {isLoading && historyItems.length === 0 ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={FigmaColors.primary} />
-            <Text style={styles.loadingText}>Loading history...</Text>
-          </View>
+        {showColdSkeleton ? (
+          <Animated.View
+            style={[styles.cardsList, { opacity: skeletonPulse }]}
+            accessibilityLabel="Loading history"
+          >
+            {SKELETON_CARD_IDS.map((skeletonId) => (
+              <View key={skeletonId} style={styles.historyCard}>
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.skeletonBadgeCircle} />
+                  <View style={styles.skeletonTextCol}>
+                    <View style={styles.skeletonLineLong} />
+                    <View style={styles.skeletonLineShort} />
+                  </View>
+                </View>
+                <View style={styles.cardFooterRow}>
+                  <View style={styles.skeletonDatePill} />
+                  <View style={styles.skeletonMetaPill} />
+                </View>
+              </View>
+            ))}
+          </Animated.View>
         ) : filteredItems.length === 0 ? (
           <View style={styles.emptyContainer}>
             <View style={styles.emptyIconCircle}>
@@ -194,85 +394,113 @@ export default function HistoryScreen() {
                 : 'When you ask AI for solutions, your questions and plans are archived here.'}
             </Text>
             {searchQuery.trim() ? (
-              <Pressable
+              <ScalePressable
+                scaleTo={0.97}
                 onPress={() => setSearchQuery('')}
                 style={({ pressed }) => [styles.emptyAskButton, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Clear Search"
               >
                 <Text style={styles.emptyAskButtonText}>Clear Search</Text>
-              </Pressable>
+              </ScalePressable>
             ) : (
-              <Pressable
+              <ScalePressable
+                scaleTo={0.97}
+                cooldownMs={350}
                 onPress={() => router.push('/ask-ai')}
                 style={({ pressed }) => [styles.emptyAskButton, pressed && styles.pressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Ask AI a Question"
               >
                 <Text style={styles.emptyAskButtonText}>Ask AI a Question</Text>
-              </Pressable>
+              </ScalePressable>
             )}
           </View>
         ) : (
-          <View style={styles.cardsList}>
-            {filteredItems.map((item) => (
-              <View key={item.id} style={styles.historyCard}>
-                {/* Main Card Clickable Body */}
-                <Pressable
-                  onPress={() => handleCardPress(item)}
-                  style={({ pressed }) => [styles.cardMainPressable, pressed && styles.cardPressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel={item.query}
+          <Animated.View style={[styles.cardsList, { opacity: listOpacity }]}>
+            {filteredItems.map((item) => {
+              const isRemoving = removingId === item.id;
+              return (
+                <Animated.View
+                  key={item.id}
+                  style={[
+                    styles.historyCard,
+                    isRemoving && {
+                      opacity: removeAnim,
+                      transform: [
+                        {
+                          scale: removeAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.96, 1],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
                 >
-                  <View style={styles.cardHeaderRow}>
-                    <View style={styles.questionBadge}>
-                      <Text style={styles.questionMarkText}>?</Text>
+                  {/* Main Card Clickable Body */}
+                  <ScalePressable
+                    scaleTo={0.98}
+                    cooldownMs={350}
+                    onPress={() => handleCardPress(item)}
+                    style={({ pressed }) => [styles.cardMainPressable, pressed && styles.cardPressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.query}
+                  >
+                    <View style={styles.cardHeaderRow}>
+                      <View style={styles.questionBadge}>
+                        <Text style={styles.questionMarkText}>?</Text>
+                      </View>
+                      <Text style={styles.queryText} numberOfLines={3}>
+                        {item.query}
+                      </Text>
                     </View>
-                    <Text style={styles.queryText} numberOfLines={3}>
-                      {item.query}
-                    </Text>
-                  </View>
 
-                  {/* Footer tags and date */}
-                  <View style={styles.cardFooterRow}>
-                    <Text style={styles.dateText}>{item.date}</Text>
-                    <View style={styles.footerBadges}>
-                      {item.solution?.isInternetSearch && (
-                        <View style={styles.webBadgeRow}>
-                          <Ionicons name="globe-outline" size={12} color="#0D9488" style={{ marginRight: 3 }} />
-                          <Text style={styles.webBadgeText}>Web</Text>
-                        </View>
-                      )}
-                      <Text style={styles.metaBadgeText}>{item.tone}</Text>
-                      <Text style={styles.metaBadgeText}>{item.format}</Text>
+                    {/* Footer tags and date */}
+                    <View style={styles.cardFooterRow}>
+                      <Text style={styles.dateText}>{item.date}</Text>
+                      <View style={styles.footerBadges}>
+                        {item.solution?.isInternetSearch && (
+                          <View style={styles.webBadgeRow}>
+                            <Ionicons name="globe-outline" size={12} color="#0D9488" style={{ marginRight: 3 }} />
+                            <Text style={styles.webBadgeText}>Web</Text>
+                          </View>
+                        )}
+                        <Text style={styles.metaBadgeText}>{item.tone}</Text>
+                        <Text style={styles.metaBadgeText}>{item.format}</Text>
+                      </View>
                     </View>
-                  </View>
-                </Pressable>
+                  </ScalePressable>
 
-                {/* Sibling Copy Action (Top Right) */}
-                <Pressable
-                  onPress={() => handleCopyPrompt(item.query)}
-                  style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="Copy prompt"
-                >
-                  <Ionicons name="copy-outline" size={18} color={FigmaColors.textSecondary} />
-                </Pressable>
+                  {/* Sibling Copy Action (Top Right) */}
+                  <ScalePressable
+                    containerStyle={styles.copyButtonSlot}
+                    scaleTo={0.92}
+                    onPress={() => handleCopyPrompt(item.query)}
+                    style={({ pressed }) => [styles.copyButton, pressed && styles.pressed]}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy prompt"
+                  >
+                    <Ionicons name="copy-outline" size={18} color={FigmaColors.textSecondary} />
+                  </ScalePressable>
 
-                {/* Sibling Delete Action (Bottom Right) */}
-                <Pressable
-                  onPress={() => setItemToDelete(item)}
-                  style={({ pressed }) => [styles.trashSmallButton, pressed && styles.pressed]}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete item"
-                >
-                  <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
-                </Pressable>
-              </View>
-            ))}
-          </View>
+                  {/* Sibling Delete Action (Bottom Right) */}
+                  <ScalePressable
+                    containerStyle={styles.trashSmallButtonSlot}
+                    scaleTo={0.92}
+                    onPress={() => setItemToDelete(item)}
+                    style={({ pressed }) => [styles.trashSmallButton, pressed && styles.pressed]}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete item"
+                  >
+                    <Ionicons name="trash-outline" size={18} color={FigmaColors.destructive} />
+                  </ScalePressable>
+                </Animated.View>
+              );
+            })}
+          </Animated.View>
         )}
       </ScrollView>
 
@@ -310,23 +538,26 @@ export default function HistoryScreen() {
               </View>
             )}
 
-            <Pressable
+            <ScalePressable
+              containerStyle={styles.fullWidth}
+              scaleTo={0.97}
               onPress={handleConfirmDeleteOne}
               style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Confirm delete"
             >
               <Text style={styles.deletePrimaryText}>Delete Prompt</Text>
-            </Pressable>
+            </ScalePressable>
 
-            <Pressable
+            <ScalePressable
+              scaleTo={0.96}
               onPress={() => setItemToDelete(null)}
               style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Cancel delete"
             >
               <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
+            </ScalePressable>
           </View>
         </View>
       </Modal>
@@ -355,23 +586,26 @@ export default function HistoryScreen() {
               <Text style={styles.counterNumber}>{historyItems.length}</Text>
             </View>
 
-            <Pressable
+            <ScalePressable
+              containerStyle={styles.fullWidth}
+              scaleTo={0.97}
               onPress={handleConfirmDeleteAll}
               style={({ pressed }) => [styles.deletePrimaryButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Confirm delete all"
             >
               <Text style={styles.deletePrimaryText}>Delete All</Text>
-            </Pressable>
+            </ScalePressable>
 
-            <Pressable
+            <ScalePressable
+              scaleTo={0.96}
               onPress={() => setIsDeleteAllModalVisible(false)}
               style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel="Cancel delete all"
             >
               <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
+            </ScalePressable>
           </View>
         </View>
       </Modal>
@@ -423,6 +657,13 @@ const styles = StyleSheet.create({
     color: FigmaColors.text,
     letterSpacing: -0.3,
   },
+  headerRightSlot: {
+    minWidth: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+  },
   headerTrashButton: {
     width: 40,
     height: 40,
@@ -469,19 +710,61 @@ const styles = StyleSheet.create({
   cardMainPressable: {
     paddingRight: 28, // Leave room for top-right copy icon
   },
-  copyButton: {
+  copyButtonSlot: {
     position: 'absolute',
     top: 14,
     right: 14,
-    padding: 4,
     zIndex: 10,
   },
-  trashSmallButton: {
+  copyButton: {
+    padding: 4,
+  },
+  trashSmallButtonSlot: {
     position: 'absolute',
     bottom: 12,
     right: 14,
-    padding: 4,
     zIndex: 10,
+  },
+  trashSmallButton: {
+    padding: 4,
+  },
+  fullWidth: {
+    width: '100%',
+  },
+  skeletonBadgeCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#D6ECE9',
+  },
+  skeletonTextCol: {
+    flex: 1,
+    gap: 8,
+    paddingTop: 4,
+  },
+  skeletonLineLong: {
+    height: 13,
+    width: '86%',
+    borderRadius: 6,
+    backgroundColor: '#D6ECE9',
+  },
+  skeletonLineShort: {
+    height: 13,
+    width: '56%',
+    borderRadius: 6,
+    backgroundColor: '#DFEFED',
+  },
+  skeletonDatePill: {
+    height: 12,
+    width: 72,
+    borderRadius: 6,
+    backgroundColor: '#D6ECE9',
+  },
+  skeletonMetaPill: {
+    height: 12,
+    width: 96,
+    borderRadius: 6,
+    backgroundColor: '#DFEFED',
   },
   cardHeaderRow: {
     flexDirection: 'row',

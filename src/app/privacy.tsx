@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +11,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors } from '@/constants/theme';
+import ScalePressable from '@/components/scale-pressable';
 
 interface PrivacySection {
   title: string;
@@ -83,7 +83,9 @@ export default function PrivacyPolicyScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       {/* Header matching Settings screen */}
       <View style={[styles.header, isCompactWidth && styles.headerCompact]}>
-        <Pressable
+        <ScalePressable
+          scaleTo={0.92}
+          cooldownMs={350}
           onPress={handleGoBack}
           style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
           accessibilityRole="button"
@@ -91,7 +93,7 @@ export default function PrivacyPolicyScreen() {
           hitSlop={6}
         >
           <Ionicons name="arrow-back" size={22} color={FigmaColors.text} />
-        </Pressable>
+        </ScalePressable>
         <Text style={styles.headerTitle} numberOfLines={1}>
           Privacy Policy
         </Text>

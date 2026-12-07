@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,22 +8,174 @@ import {
   Image,
   Platform,
   Alert,
-  LayoutAnimation,
-  UIManager,
   useWindowDimensions,
 } from 'react-native';
+import Reanimated, {
+  cancelAnimation,
+  Easing as ReanimatedEasing,
+  interpolate,
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors, Shadows } from '@/constants/theme';
+import { MOTION, useSharedReducedMotion } from '@/constants/motion';
+import AccordionCollapse from '@/components/accordion-collapse';
+import ScalePressable from '@/components/scale-pressable';
 import {
   PURCHASE_PLANS,
   PurchasePlanId,
   FOOTER_PREVIEW_TEXT,
+  type PlanDetail,
 } from '@/components/purchase-options-bottom-sheet';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
+const EASE_OUT_CUBIC = ReanimatedEasing.out(ReanimatedEasing.cubic);
+
+interface AnimatedPlanCardProps {
+  plan: PlanDetail;
+  isSelected: boolean;
+  isCompactWidth: boolean;
+  reduceMotion: boolean;
+  onPress: () => void;
+}
+
+function AnimatedPlanCard({
+  plan,
+  isSelected,
+  isCompactWidth,
+  reduceMotion,
+  onPress,
+}: AnimatedPlanCardProps) {
+  const selectProgress = useSharedValue(isSelected ? 1 : 0);
+
+  useEffect(() => {
+    const target = isSelected ? 1 : 0;
+    if (reduceMotion) {
+      cancelAnimation(selectProgress);
+      selectProgress.value = target;
+      return;
+    }
+    selectProgress.value = withTiming(target, {
+      duration: 200,
+      easing: EASE_OUT_CUBIC,
+    });
+  }, [isSelected, reduceMotion, selectProgress]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(selectProgress);
+    };
+  }, [selectProgress]);
+
+  const cardAnimatedStyle = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      selectProgress.value,
+      [0, 1],
+      ['#FFFFFF', '#00B1A0']
+    ),
+    transform: [{ scale: interpolate(selectProgress.value, [0, 1], [1, 1.02]) }],
+  }));
+
+  return (
+    <ScalePressable
+      containerStyle={styles.planCardSlot}
+      scaleTo={0.97}
+      pressInDuration={90}
+      pressOutDuration={150}
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: isSelected, checked: isSelected }}
+      accessibilityLabel={`${plan.label} plan ${plan.price}`}
+    >
+      <Reanimated.View
+        style={[
+          styles.planCard,
+          isCompactWidth && styles.planCardCompact,
+          isSelected && styles.planCardSelectedShadow,
+          cardAnimatedStyle,
+        ]}
+      >
+        {plan.badge && (
+          <View
+            style={[
+              styles.saveBadge,
+              !isSelected && styles.saveBadgeUnselected,
+            ]}
+          >
+            <Text style={styles.saveBadgeText} numberOfLines={1}>
+              {plan.badge}
+            </Text>
+          </View>
+        )}
+
+        <Text
+          style={[
+            styles.planLabel,
+            isCompactWidth && styles.planLabelCompact,
+            isSelected && styles.planLabelSelected,
+          ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {plan.label}
+        </Text>
+        <Text
+          style={[
+            styles.planPrice,
+            isCompactWidth && styles.planPriceCompact,
+            isSelected && styles.planPriceSelected,
+          ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {plan.price}
+        </Text>
+      </Reanimated.View>
+    </ScalePressable>
+  );
+}
+
+function AnimatedFaqChevron({
+  expanded,
+  reduceMotion,
+}: {
+  expanded: boolean;
+  reduceMotion: boolean;
+}) {
+  const rotation = useSharedValue(expanded ? 1 : 0);
+
+  useEffect(() => {
+    const target = expanded ? 1 : 0;
+    if (reduceMotion) {
+      cancelAnimation(rotation);
+      rotation.value = target;
+      return;
+    }
+    rotation.value = withTiming(target, {
+      duration: MOTION.accordion,
+      easing: EASE_OUT_CUBIC,
+    });
+  }, [expanded, reduceMotion, rotation]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(rotation);
+    };
+  }, [rotation]);
+
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${interpolate(rotation.value, [0, 1], [0, 180])}deg` }],
+  }));
+
+  return (
+    <Reanimated.View style={[styles.faqChevron, chevronStyle]}>
+      <Ionicons name="chevron-down" size={18} color={FigmaColors.primary} />
+    </Reanimated.View>
+  );
 }
 
 export const UNLOCK_PRO_FEATURES = [
@@ -96,6 +248,7 @@ export default function UpgradeScreen() {
 
   const [selectedPlan, setSelectedPlan] = useState<PurchasePlanId>(initialPlan);
   const [expandedFaqId, setExpandedFaqId] = useState<string | null>('faq-3');
+  const reduceMotion = useSharedReducedMotion();
 
   const isCompactWidth = windowWidth <= 340;
   const horizontalPadding = isCompactWidth ? 14 : 18;
@@ -110,7 +263,6 @@ export default function UpgradeScreen() {
   };
 
   const handleToggleFaq = (faqId: string) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setExpandedFaqId((prev) => (prev === faqId ? null : faqId));
   };
 
@@ -138,7 +290,10 @@ export default function UpgradeScreen() {
       >
         {/* Top Header with Centered Teal Brain Emblem & Upper-Right Close (X) */}
         <View style={styles.headerSection}>
-          <Pressable
+          <ScalePressable
+            containerStyle={styles.closeButtonSlot}
+            scaleTo={0.92}
+            cooldownMs={350}
             onPress={handleClose}
             style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
             accessibilityRole="button"
@@ -146,7 +301,7 @@ export default function UpgradeScreen() {
             hitSlop={10}
           >
             <Ionicons name="close" size={26} color={FigmaColors.text} />
-          </Pressable>
+          </ScalePressable>
 
           <View style={styles.logoCircle}>
             <Image
@@ -164,62 +319,16 @@ export default function UpgradeScreen() {
 
         {/* Three Horizontally Aligned Plan Cards: Daily | Weekly | Yearly */}
         <View style={[styles.plansRow, isCompactWidth && styles.plansRowCompact]}>
-          {PLAN_ORDER.map((planId) => {
-            const plan = PURCHASE_PLANS[planId];
-            const isSelected = selectedPlan === planId;
-
-            return (
-              <Pressable
-                key={planId}
-                onPress={() => setSelectedPlan(planId)}
-                style={({ pressed }) => [
-                  styles.planCard,
-                  isCompactWidth && styles.planCardCompact,
-                  isSelected && styles.planCardSelected,
-                  pressed && styles.pressed,
-                ]}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: isSelected, checked: isSelected }}
-                accessibilityLabel={`${plan.label} plan ${plan.price}`}
-              >
-                {plan.badge && (
-                  <View
-                    style={[
-                      styles.saveBadge,
-                      !isSelected && styles.saveBadgeUnselected,
-                    ]}
-                  >
-                    <Text style={styles.saveBadgeText} numberOfLines={1}>
-                      {plan.badge}
-                    </Text>
-                  </View>
-                )}
-
-                <Text
-                  style={[
-                    styles.planLabel,
-                    isCompactWidth && styles.planLabelCompact,
-                    isSelected && styles.planLabelSelected,
-                  ]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {plan.label}
-                </Text>
-                <Text
-                  style={[
-                    styles.planPrice,
-                    isCompactWidth && styles.planPriceCompact,
-                    isSelected && styles.planPriceSelected,
-                  ]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {plan.price}
-                </Text>
-              </Pressable>
-            );
-          })}
+          {PLAN_ORDER.map((planId) => (
+            <AnimatedPlanCard
+              key={planId}
+              plan={PURCHASE_PLANS[planId]}
+              isSelected={selectedPlan === planId}
+              isCompactWidth={isCompactWidth}
+              reduceMotion={reduceMotion}
+              onPress={() => setSelectedPlan(planId)}
+            />
+          ))}
         </View>
 
         {/* White Rounded Premium Features Card with "Pro Features" Corner Badge */}
@@ -274,26 +383,22 @@ export default function UpgradeScreen() {
                   >
                     {faq.question}
                   </Text>
-                  <Ionicons
-                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                    size={18}
-                    color={FigmaColors.primary}
-                    style={styles.faqChevron}
-                  />
+                  <AnimatedFaqChevron expanded={isExpanded} reduceMotion={reduceMotion} />
                 </Pressable>
 
-                {isExpanded && (
+                <AccordionCollapse expanded={isExpanded} duration={MOTION.accordion}>
                   <View style={styles.faqAnswerContainer}>
                     <Text style={styles.faqAnswerText}>{faq.answer}</Text>
                   </View>
-                )}
+                </AccordionCollapse>
               </View>
             );
           })}
         </View>
 
         {/* Prominent Teal Subscribe CTA Button (Preview / Coming Soon) */}
-        <Pressable
+        <ScalePressable
+          scaleTo={0.97}
           onPress={handlePressSubscribe}
           style={({ pressed }) => [styles.subscribeButton, pressed && styles.pressed]}
           accessibilityRole="button"
@@ -309,7 +414,7 @@ export default function UpgradeScreen() {
           >
             {activePlan.buttonLabel}
           </Text>
-        </Pressable>
+        </ScalePressable>
 
         {/* Informational Footer Labels directly beneath CTA (matching Figma) */}
         <View style={styles.footerRow}>
@@ -348,16 +453,18 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     marginBottom: 18,
   },
-  closeButton: {
+  closeButtonSlot: {
     position: 'absolute',
     top: 2,
     right: 0,
+    zIndex: 2,
+  },
+  closeButton: {
     width: 36,
     height: 36,
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 2,
   },
   logoCircle: {
     width: 96,
@@ -398,8 +505,10 @@ const styles = StyleSheet.create({
   plansRowCompact: {
     gap: 7,
   },
-  planCard: {
+  planCardSlot: {
     flex: 1,
+  },
+  planCard: {
     minHeight: 148,
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
@@ -425,8 +534,7 @@ const styles = StyleSheet.create({
     minHeight: 128,
     paddingHorizontal: 6,
   },
-  planCardSelected: {
-    backgroundColor: '#00B1A0',
+  planCardSelectedShadow: {
     ...Shadows.raisedButton,
   },
   saveBadge: {
