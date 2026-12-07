@@ -62,9 +62,9 @@ export default function RootLayout() {
           animation: 'slide_from_right',
         }}
       >
-        <Stack.Screen name="index" options={{ animation: 'none' }} />
-        <Stack.Screen name="ask-ai" options={{ animation: 'none' }} />
-        <Stack.Screen name="save" options={{ animation: 'none' }} />
+        <Stack.Screen name="index" options={{ animation: 'fade' }} />
+        <Stack.Screen name="ask-ai" options={{ animation: 'fade' }} />
+        <Stack.Screen name="save" options={{ animation: 'fade' }} />
         <Stack.Screen name="explore" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="history" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="settings" options={{ animation: 'slide_from_right' }} />
