@@ -1,5 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
   View,
   Text,
   StyleSheet,
@@ -10,9 +13,27 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { FigmaColors } from '@/constants/theme';
+
+let cachedReduceMotion = false;
+let reduceMotionInitialized = false;
+
+function initReduceMotionListener() {
+  if (reduceMotionInitialized) return;
+  reduceMotionInitialized = true;
+
+  AccessibilityInfo.isReduceMotionEnabled()
+    .then((enabled) => {
+      cachedReduceMotion = Boolean(enabled);
+    })
+    .catch(() => {});
+
+  AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+    cachedReduceMotion = Boolean(enabled);
+  });
+}
 
 export interface CustomBottomTabBarProps {
   currentTab?: 'index' | 'ask-ai' | 'save';
@@ -44,7 +65,14 @@ export default function CustomBottomTabBar({
   const router = useRouter();
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
 
+  // Native-driver entrance animation for ONLY the raised circular active indicator
+  const [activeProgress] = useState(() => new Animated.Value(cachedReduceMotion ? 1 : 0));
+  const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const lastNavTimeRef = useRef(0);
+
   useEffect(() => {
+    initReduceMotionListener();
+
     const showEvent = Platform.OS === 'android' ? 'keyboardDidShow' : 'keyboardWillShow';
     const hideEvent = Platform.OS === 'android' ? 'keyboardDidHide' : 'keyboardWillHide';
 
@@ -54,15 +82,56 @@ export default function CustomBottomTabBar({
     return () => {
       showSub.remove();
       hideSub.remove();
+      activeAnimRef.current?.stop();
+      activeAnimRef.current = null;
     };
   }, []);
+
+  const currentRouteName =
+    currentTab || (state ? state.routes[state.index]?.name : 'index') || 'index';
+
+  // Run once per screen focus / active-tab change; never replays on unrelated re-renders
+  useFocusEffect(
+    useCallback(() => {
+      activeAnimRef.current?.stop();
+      activeAnimRef.current = null;
+
+      if (cachedReduceMotion) {
+        activeProgress.setValue(1);
+        return;
+      }
+
+      activeProgress.setValue(0);
+      const anim = Animated.timing(activeProgress, {
+        toValue: 1,
+        duration: 250,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      activeAnimRef.current = anim;
+      anim.start();
+
+      return () => {
+        anim.stop();
+        if (activeAnimRef.current === anim) {
+          activeAnimRef.current = null;
+        }
+      };
+    }, [activeProgress, currentRouteName])
+  );
 
   if (isKeyboardVisible) {
     return null;
   }
 
-  const currentRouteName =
-    currentTab || (state ? state.routes[state.index]?.name : 'index') || 'index';
+  const activeScale = activeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.8, 1],
+  });
+  const activeTranslateY = activeProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [8, 0],
+  });
 
   // Apply safe-area bottom inset directly inside the white bar container so the background
   // extends seamlessly down to the bottom edge (eliminating any disconnected gap behind
@@ -100,6 +169,12 @@ export default function CustomBottomTabBar({
 
   const handleTabPress = (tabItem: (typeof visibleTabs)[0], isFocused: boolean) => {
     if (isFocused) return;
+
+    const now = Date.now();
+    if (now - lastNavTimeRef.current < 350) {
+      return;
+    }
+    lastNavTimeRef.current = now;
 
     if (navigateToTab && state) {
       const targetRoute = state.routes.find((r) => r.name === tabItem.name);
@@ -158,13 +233,18 @@ export default function CustomBottomTabBar({
               focusable={false}
             >
               {isFocused ? (
-                <View
+                <Animated.View
                   style={[
                     styles.activeCircle,
                     {
                       width: circleSize,
                       height: circleSize,
                       borderRadius: circleSize / 2,
+                      opacity: activeProgress,
+                      transform: [
+                        { translateY: activeTranslateY },
+                        { scale: activeScale },
+                      ],
                     },
                   ]}
                 >
@@ -172,7 +252,7 @@ export default function CustomBottomTabBar({
                   <Text style={styles.activeTabLabel} numberOfLines={1}>
                     {tab.label}
                   </Text>
-                </View>
+                </Animated.View>
               ) : (
                 <View style={styles.inactiveTabContent}>
                   {renderTabIcon(tab, false)}
