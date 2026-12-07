@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import {
+  AccessibilityInfo,
   View,
   Text,
   StyleSheet,
@@ -73,18 +74,60 @@ export default function LoadingScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isPurchaseModalVisible, setIsPurchaseModalVisible] = useState(false);
 
-  // Subtle radar animations (gentle inner circle breathing + slow ambient dot orbit)
+  // Subtle radar animations (expanding halo + inner circle breathing + ambient dot orbit)
   const breathAnim = useState(() => new Animated.Value(1))[0];
   const orbitAnim = useState(() => new Animated.Value(0))[0];
+  const haloProgress = useState(() => new Animated.Value(0))[0];
   const animationLoopRef = useRef<Animated.CompositeAnimation | null>(null);
+  const reduceMotionRef = useRef(false);
 
   const orbitRotate = orbitAnim.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
 
+  const haloScale = haloProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.26],
+  });
+
+  // Seamless 0 -> 0.30 -> 0.16 -> 0 opacity envelope avoids any abrupt flash on loop restart
+  const haloOpacity = haloProgress.interpolate({
+    inputRange: [0, 0.08, 0.55, 1],
+    outputRange: [0, 0.3, 0.16, 0],
+  });
+
+  const stopAnimation = useCallback(() => {
+    if (animationLoopRef.current) {
+      animationLoopRef.current.stop();
+      animationLoopRef.current = null;
+    }
+    breathAnim.setValue(1);
+    haloProgress.setValue(0);
+  }, [breathAnim, haloProgress]);
+
   const startAnimation = useCallback(() => {
+    if (reduceMotionRef.current) {
+      stopAnimation();
+      return;
+    }
+
+    if (animationLoopRef.current) {
+      animationLoopRef.current.stop();
+      animationLoopRef.current = null;
+    }
+
+    haloProgress.setValue(0);
+
     animationLoopRef.current = Animated.parallel([
+      Animated.loop(
+        Animated.timing(haloProgress, {
+          toValue: 1,
+          duration: 1750,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        })
+      ),
       Animated.loop(
         Animated.sequence([
           Animated.timing(breathAnim, {
@@ -111,13 +154,38 @@ export default function LoadingScreen() {
       ),
     ]);
     animationLoopRef.current.start();
-  }, [breathAnim, orbitAnim]);
+  }, [breathAnim, haloProgress, orbitAnim, stopAnimation]);
 
-  const stopAnimation = useCallback(() => {
-    if (animationLoopRef.current) {
-      animationLoopRef.current.stop();
-    }
-  }, []);
+  // Respect Android Reduce Motion without touching executeRequest dependencies
+  useEffect(() => {
+    let mounted = true;
+
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (!mounted) return;
+        reduceMotionRef.current = Boolean(enabled);
+        if (enabled) {
+          stopAnimation();
+        }
+      })
+      .catch(() => {});
+
+    const subscription = AccessibilityInfo.addEventListener(
+      'reduceMotionChanged',
+      (enabled) => {
+        if (!mounted) return;
+        reduceMotionRef.current = Boolean(enabled);
+        if (enabled) {
+          stopAnimation();
+        }
+      }
+    );
+
+    return () => {
+      mounted = false;
+      subscription?.remove();
+    };
+  }, [stopAnimation]);
 
   const executeRequest = useCallback(async () => {
     if (isPreview) {
@@ -282,6 +350,18 @@ export default function LoadingScreen() {
         ) : (
           <View style={styles.centerSection}>
             <View style={styles.radarContainer}>
+              {/* Expanding Translucent Teal Radar Halo (Absolutely Positioned, Native Driver) */}
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.radarHaloRing,
+                  {
+                    opacity: haloOpacity,
+                    transform: [{ scale: haloScale }],
+                  },
+                ]}
+              />
+
               {/* Outer Solid Teal Circle */}
               <View style={styles.radarOuterCircle}>
                 {/* Subtle Gently Orbiting Radar Dots */}
@@ -388,12 +468,21 @@ const styles = StyleSheet.create({
   centerSection: {
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'visible',
   },
   radarContainer: {
     width: 192,
     height: 192,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'visible',
+  },
+  radarHaloRing: {
+    position: 'absolute',
+    width: 184,
+    height: 184,
+    borderRadius: 92,
+    backgroundColor: '#18A396',
   },
   radarOuterCircle: {
     width: 184,
