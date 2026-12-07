@@ -74,6 +74,24 @@ export default function LoadingScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isPurchaseModalVisible, setIsPurchaseModalVisible] = useState(false);
 
+  const currentStatusText = isPreview
+    ? 'Checking safety & cost ...'
+    : activeStatusSteps[statusIndex];
+
+  // Animated status message transition state & native-driver values
+  const [displayedStatusText, setDisplayedStatusText] = useState(currentStatusText);
+  const [statusOpacity] = useState(() => new Animated.Value(1));
+  const [statusTranslateY] = useState(() => new Animated.Value(0));
+  const displayedStatusRef = useRef(currentStatusText);
+  const latestStatusTextRef = useRef(currentStatusText);
+  const statusAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const statusTransitionIdRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    latestStatusTextRef.current = currentStatusText;
+  }, [currentStatusText]);
+
   // Subtle radar animations (expanding halo + inner circle breathing + ambient dot orbit)
   const breathAnim = useState(() => new Animated.Value(1))[0];
   const orbitAnim = useState(() => new Animated.Value(0))[0];
@@ -158,14 +176,25 @@ export default function LoadingScreen() {
 
   // Respect Android Reduce Motion without touching executeRequest dependencies
   useEffect(() => {
-    let mounted = true;
+    isMountedRef.current = true;
+
+    const applyReducedMotion = () => {
+      stopAnimation();
+      statusAnimRef.current?.stop();
+      statusAnimRef.current = null;
+      statusTransitionIdRef.current += 1;
+      displayedStatusRef.current = latestStatusTextRef.current;
+      setDisplayedStatusText(latestStatusTextRef.current);
+      statusOpacity.setValue(1);
+      statusTranslateY.setValue(0);
+    };
 
     AccessibilityInfo.isReduceMotionEnabled()
       .then((enabled) => {
-        if (!mounted) return;
+        if (!isMountedRef.current) return;
         reduceMotionRef.current = Boolean(enabled);
         if (enabled) {
-          stopAnimation();
+          applyReducedMotion();
         }
       })
       .catch(() => {});
@@ -173,19 +202,104 @@ export default function LoadingScreen() {
     const subscription = AccessibilityInfo.addEventListener(
       'reduceMotionChanged',
       (enabled) => {
-        if (!mounted) return;
+        if (!isMountedRef.current) return;
         reduceMotionRef.current = Boolean(enabled);
         if (enabled) {
-          stopAnimation();
+          applyReducedMotion();
         }
       }
     );
 
     return () => {
-      mounted = false;
+      isMountedRef.current = false;
       subscription?.remove();
+      statusAnimRef.current?.stop();
+      statusAnimRef.current = null;
     };
-  }, [stopAnimation]);
+  }, [stopAnimation, statusOpacity, statusTranslateY]);
+
+  // Smooth exit (115ms) -> swap -> entrance (200ms) whenever status message text changes
+  useEffect(() => {
+    if (currentStatusText === displayedStatusRef.current) {
+      return;
+    }
+
+    const transitionId = ++statusTransitionIdRef.current;
+    statusAnimRef.current?.stop();
+    statusAnimRef.current = null;
+
+    if (reduceMotionRef.current) {
+      displayedStatusRef.current = currentStatusText;
+      setDisplayedStatusText(currentStatusText);
+      statusOpacity.setValue(1);
+      statusTranslateY.setValue(0);
+      return;
+    }
+
+    const exitAnim = Animated.parallel([
+      Animated.timing(statusOpacity, {
+        toValue: 0,
+        duration: 115,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(statusTranslateY, {
+        toValue: -6,
+        duration: 115,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]);
+
+    statusAnimRef.current = exitAnim;
+
+    exitAnim.start(() => {
+      if (!isMountedRef.current || transitionId !== statusTransitionIdRef.current) {
+        return;
+      }
+
+      displayedStatusRef.current = currentStatusText;
+      setDisplayedStatusText(currentStatusText);
+
+      if (reduceMotionRef.current) {
+        statusOpacity.setValue(1);
+        statusTranslateY.setValue(0);
+        return;
+      }
+
+      statusOpacity.setValue(0);
+      statusTranslateY.setValue(6);
+
+      const enterAnim = Animated.parallel([
+        Animated.timing(statusOpacity, {
+          toValue: 1,
+          duration: 200,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(statusTranslateY, {
+          toValue: 0,
+          duration: 200,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
+
+      statusAnimRef.current = enterAnim;
+      enterAnim.start(({ finished }) => {
+        if (finished && statusAnimRef.current === enterAnim) {
+          statusAnimRef.current = null;
+        }
+      });
+    });
+
+    return () => {
+      if (statusTransitionIdRef.current === transitionId) {
+        statusAnimRef.current?.stop();
+        statusAnimRef.current = null;
+      }
+    };
+  }, [currentStatusText, statusOpacity, statusTranslateY]);
 
   const executeRequest = useCallback(async () => {
     if (isPreview) {
@@ -391,10 +505,20 @@ export default function LoadingScreen() {
               </View>
             </View>
 
-            {/* Clean Unboxed Status Text Directly on Background */}
-            <Text style={styles.statusText}>
-              {isPreview ? 'Checking safety & cost ...' : activeStatusSteps[statusIndex]}
-            </Text>
+            {/* Clean Unboxed Status Text Directly on Background with Smooth Transition */}
+            <View style={styles.statusTextWrapper}>
+              <Animated.Text
+                style={[
+                  styles.statusText,
+                  {
+                    opacity: statusOpacity,
+                    transform: [{ translateY: statusTranslateY }],
+                  },
+                ]}
+              >
+                {displayedStatusText}
+              </Animated.Text>
+            </View>
           </View>
         )}
 
@@ -528,12 +652,18 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
   },
+  statusTextWrapper: {
+    minHeight: 22,
+    marginTop: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
   statusText: {
     fontSize: 13,
     fontWeight: '600',
     color: '#585F61',
     textAlign: 'center',
-    marginTop: 18,
   },
   footerActions: {
     width: '100%',
