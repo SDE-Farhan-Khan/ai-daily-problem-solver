@@ -328,7 +328,7 @@ export default function LoadingScreen() {
         requestSolution({
           question: questionText,
           responseLevel: params.responseLevel || 'Simple',
-          category: params.category || 'Fix Household Problems',
+          category: params.category || 'General',
           outputFormat: params.format || 'Steps',
           attachedImage: attachedImageUri,
           useInternet: isWebSearch,

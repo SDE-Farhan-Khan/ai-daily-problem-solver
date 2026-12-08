@@ -9,6 +9,10 @@ import {
   useSharedReducedMotionRef,
 } from '@/constants/motion';
 import { BottomTabInset, FigmaColors, Shadows } from '@/constants/theme';
+import {
+  isNonPlanResponseType,
+  shouldShowRelatedYouTubeGuides,
+} from '@/services/ai-prompt-config';
 import { getConversationById } from '@/services/history-service';
 import { resolveReadableImageUri } from '@/services/image-persistence-service';
 import { exportSolutionToPdf, shareSolutionText } from '@/services/pdf-export-service';
@@ -255,32 +259,57 @@ export default function ResultScreen() {
 
   const activeTone = activeSolution?.responseLevel || 'Simple';
   const activeFormat = activeSolution?.outputFormat || 'Steps';
-  const responseType = activeSolution?.responseType || 'how_to';
+  const responseType = activeSolution?.responseType || 'practical_problem';
   const isDemoResponse = activeSolution?.isDemo ?? false;
 
+  const isGreeting = responseType === 'greeting';
+  const isUnclear = responseType === 'unclear';
   const isExplanationOrConceptual =
-    responseType === 'explanation' || responseType === 'comparison';
+    responseType === 'knowledge_question' ||
+    responseType === 'explanation' ||
+    responseType === 'comparison';
+  const isNonPlan = isNonPlanResponseType(responseType);
 
-  const headerTitle = isExplanationOrConceptual ? 'Your Answer' : "Here's Your Plan";
+  const headerTitle = isNonPlan ? 'Your Answer' : "Here's Your Plan";
   const hasPhoto = Boolean(attachedImageUri || activeSolution?.hasAttachedImage);
   const headerSubtitle = hasPhoto
     ? 'Based on your prompt & photo.'
     : 'Based on your prompt.';
 
-  const questionCardTitle = isExplanationOrConceptual ? 'Your Question' : 'Your Problem';
+  const questionCardTitle =
+    isGreeting || isUnclear
+      ? 'Your Message'
+      : isExplanationOrConceptual || responseType === 'follow_up'
+        ? 'Your Question'
+        : 'Your Problem';
 
-  // Adaptive data fields
+  const directAnswerCardTitle = isGreeting
+    ? 'Response'
+    : isUnclear
+      ? 'Clarification'
+      : isExplanationOrConceptual
+        ? 'Overview & Definition'
+        : 'Direct Answer';
+
+  // Adaptive data fields (strictly gated so greetings and unclear inputs never show invented cards)
   const directAnswer =
     activeSolution?.directAnswer || activeSolution?.solutionSummary;
-  const keyPointsData = activeSolution?.keyPoints || [];
-  const likelyCause = activeSolution?.likelyCause;
+  const clarificationQuestion =
+    activeSolution?.clarificationQuestion &&
+    activeSolution.clarificationQuestion.trim() !== (directAnswer || '').trim()
+      ? activeSolution.clarificationQuestion.trim()
+      : undefined;
+  const isTruncatedResponse = Boolean(activeSolution?.isTruncated);
+  const suppressSecondaryCards = isGreeting || isUnclear;
+  const keyPointsData = suppressSecondaryCards ? [] : activeSolution?.keyPoints || [];
+  const likelyCause = suppressSecondaryCards ? undefined : activeSolution?.likelyCause;
   const hasLikelyCause = Boolean(likelyCause?.title && likelyCause?.explanation);
-  const toolsData = activeSolution?.toolsAndMaterials || [];
+  const toolsData = suppressSecondaryCards ? [] : activeSolution?.toolsAndMaterials || [];
   const hasTools = toolsData.length > 0;
-  const hasSteps = steps && steps.length > 0;
-  const safetyWarningsData = activeSolution?.safetyWarnings || [];
+  const hasSteps = !suppressSecondaryCards && steps && steps.length > 0;
+  const safetyWarningsData = suppressSecondaryCards ? [] : activeSolution?.safetyWarnings || [];
   const hasSafetyWarnings = safetyWarningsData.length > 0;
-  const troubleshootingData = activeSolution?.troubleshooting || [];
+  const troubleshootingData = suppressSecondaryCards ? [] : activeSolution?.troubleshooting || [];
   const hasTroubleshooting = troubleshootingData.length > 0;
 
   // Preserved Phase 4.1: One-time native-driver entrance animation for Card 2 (Direct Answer),
@@ -548,36 +577,16 @@ export default function ResultScreen() {
     }
   };
 
-  const userExplicitlyWantsVideos = useMemo(() => {
-    return /\b(video|videos|watch|tutorial|tutorials|youtube|demonstration|visual guide)\b/i.test(
-      problemPrompt
-    );
-  }, [problemPrompt]);
-
-  const showRelatedVideos = useMemo(() => {
-    // If user explicitly asks for video or tutorial, always show
-    if (userExplicitlyWantsVideos) {
-      return true;
-    }
-    // Conceptual / explanatory definitions omit video suggestions unless explicitly requested
-    if (isExplanationOrConceptual) {
-      return false;
-    }
-    // Practical tasks, how-tos, or troubleshooting where steps or tools exist
-    const isPracticalTask =
-      responseType === 'how_to' ||
-      responseType === 'troubleshooting' ||
-      hasSteps ||
-      hasTools;
-
-    return isPracticalTask;
-  }, [
-    userExplicitlyWantsVideos,
-    isExplanationOrConceptual,
-    responseType,
-    hasSteps,
-    hasTools,
-  ]);
+  const showRelatedVideos = useMemo(
+    () =>
+      shouldShowRelatedYouTubeGuides({
+        responseType,
+        problemPrompt,
+        hasSteps,
+        hasTools,
+      }),
+    [responseType, problemPrompt, hasSteps, hasTools]
+  );
 
   // Asynchronous, non-blocking real YouTube video discovery (reuses existing answer/webSources first,
   // calls authorized Cloudflare/Tavily search automatically only when Web Search is enabled)
@@ -836,14 +845,38 @@ export default function ResultScreen() {
               },
             ]}
           >
-            <Text style={styles.cardSectionTitle}>
-              {isExplanationOrConceptual ? 'Overview & Definition' : 'Direct Answer'}
-            </Text>
+            <Text style={styles.cardSectionTitle}>{directAnswerCardTitle}</Text>
             <AnswerRichText
               text={directAnswer}
               textStyle={styles.directAnswerText}
               onOpenLinkError={showToast}
             />
+
+            {clarificationQuestion && (
+              <View style={styles.clarificationBox}>
+                <Ionicons
+                  name="help-circle-outline"
+                  size={17}
+                  color={FigmaColors.primary}
+                  style={{ marginTop: 1 }}
+                />
+                <Text style={styles.clarificationText}>{clarificationQuestion}</Text>
+              </View>
+            )}
+
+            {isTruncatedResponse && (
+              <View style={styles.truncationNoticeBox}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={16}
+                  color="#B45309"
+                  style={{ marginTop: 1 }}
+                />
+                <Text style={styles.truncationNoticeText}>
+                  This response may have been cut short due to length limits. Ask to continue or switch to Simple depth for a shorter answer.
+                </Text>
+              </View>
+            )}
           </Animated.View>
         )}
 
@@ -1351,6 +1384,42 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: FigmaColors.text,
     lineHeight: 23,
+    fontWeight: '500',
+  },
+  clarificationBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#F3F9F8',
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#D4ECE8',
+  },
+  clarificationText: {
+    flex: 1,
+    fontSize: 13.5,
+    color: FigmaColors.text,
+    lineHeight: 20,
+    fontWeight: '600',
+  },
+  truncationNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  truncationNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#92400E',
+    lineHeight: 17,
     fontWeight: '500',
   },
   keyPointsList: {

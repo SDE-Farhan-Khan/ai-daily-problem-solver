@@ -625,7 +625,7 @@ export default function AskAIScreen() {
         prompt: prompt.trim(),
         responseLevel: selectedTone,
         format: selectedOutput,
-        category: params.initialCategory || 'General Fix',
+        category: params.initialCategory || 'General',
         hasAttachedImage: attachedImage ? 'true' : 'false',
         useInternet: isInternetSearch ? 'true' : 'false',
       },
